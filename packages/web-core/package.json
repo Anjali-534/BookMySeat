@@ -1,0 +1,20 @@
+{
+  "name": "@bookmyseat/web-core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Shared auth (httpOnly-cookie BFF), proxy and login UI for the three Next.js apps",
+  "exports": {
+    "./server": "./src/server/index.ts",
+    "./proxy": "./src/proxy.ts",
+    "./client": "./src/client/index.ts"
+  },
+  "dependencies": {
+    "@bookmyseat/brand": "*",
+    "@bookmyseat/types": "*",
+    "server-only": "0.0.1"
+  },
+  "peerDependencies": {
+    "next": "16.4.6",
+    "react": "19.3.0"
+  }
+}

@@ -1,0 +1,35 @@
+/*
+ * Customer website theme. Change colours, radius, spacing and fonts here only;
+ * components use the token classes (bg-primary, text-ink, rounded-card …).
+ * Token names are shared with packages/web-core, so keep the names and change the values.
+ */
+@theme {
+  /* brand */
+  --color-primary: #5b3df5;
+  --color-primary-hover: #4a2ee0;
+  --color-primary-fg: #ffffff;
+  --color-accent: #ff6b4a;
+
+  /* surfaces & text */
+  --color-bg: #f7f7fa;
+  --color-surface: #ffffff;
+  --color-ink: #16161d;
+  --color-muted: #6b6b7b;
+  --color-line: #e6e6ee;
+
+  /* status */
+  --color-danger: #d92d20;
+  --color-success: #12805c;
+  --color-warning: #b54708;
+
+  /* shape */
+  --radius-card: 16px;
+  --radius-btn: 10px;
+  --shadow-card: 0 1px 2px rgb(16 16 29 / 0.04), 0 4px 16px rgb(16 16 29 / 0.06);
+
+  /* spacing scale base (Tailwind multiplies this: p-4 = 4 × --spacing) */
+  --spacing: 0.25rem;
+
+  /* type */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+}

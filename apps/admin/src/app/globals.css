@@ -1,0 +1,9 @@
+@import "tailwindcss";
+@import "../theme/tokens.css";
+
+/* Scan shared components so their classes are generated. */
+@source "../../../../packages/web-core/src";
+
+body {
+  @apply bg-bg text-ink antialiased;
+}

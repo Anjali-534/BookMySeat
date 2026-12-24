@@ -1,0 +1,11 @@
+DROP TABLE IF EXISTS jobs;
+DROP TABLE IF EXISTS audit_log;
+DROP TABLE IF EXISTS idempotency_keys;
+DROP TABLE IF EXISTS partner_bank_accounts;
+DROP TABLE IF EXISTS partner_kyc;
+DROP TABLE IF EXISTS partner_users;
+DROP TABLE IF EXISTS partners;
+DROP TABLE IF EXISTS refresh_tokens;
+DROP TABLE IF EXISTS user_devices;
+DROP TABLE IF EXISTS users;
+DROP TABLE IF EXISTS cities;

@@ -1,0 +1,101 @@
+// Command worker runs background jobs and periodic maintenance.
+// On Railway it is a second service built from the same image.
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/Anjali-534/bookmyseat/services/api/internal/booking"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/config"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/db"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/jobs"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/notify"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/payments/razorpay"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/platform/logx"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/platform/store"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/restaurants"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/seatevents"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/server"
+)
+
+func main() {
+	cfg, err := config.Load()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fatal:", err)
+		os.Exit(1)
+	}
+	log := logx.New(cfg.AppEnv, cfg.LogLevel).With("component", "worker")
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := store.OpenPostgres(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Error("postgres", "err", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
+	rdb, err := store.OpenRedis(ctx, cfg.RedisURL)
+	if err != nil {
+		log.Error("redis", "err", err)
+		os.Exit(1)
+	}
+	defer rdb.Close()
+	q := db.New(pool)
+
+	gw := razorpay.FromConfig(cfg.PaymentProvider, cfg.RazorpayKeyID, cfg.RazorpayKeySecret, config.FakeKeySecret)
+	svc := booking.NewService(pool, gw, seatevents.NewPublisher(rdb, log), server.BookingConfig(cfg), log)
+	log.Info("payments", "provider", gw.Name(), "route_enabled", cfg.RazorpayRouteEnabled)
+
+	var push notify.PushSender = notify.NewExpo(cfg.ExpoAccessToken)
+	if cfg.PushProvider == "log" {
+		push = notify.LogPush{Log: log}
+	}
+	dispatcher := notify.NewDispatcher(pool, push, notify.LogSMS{Log: log}, log)
+	dispatcher.Email = notify.LogEmail{Log: log}
+	dispatcher.StillRelevant = svc.ReminderStillRelevant
+	log.Info("notifications", "push", cfg.PushProvider, "sms", "dev logger", "email", "dev logger")
+
+	r := jobs.NewRunner(pool, log)
+	r.Every("send_notifications", 5*time.Second, dispatcher.Run)
+	r.Every("expire_holds", 30*time.Second, func(ctx context.Context) error {
+		n, err := svc.ExpireHolds(ctx)
+		if n > 0 {
+			log.Info("holds expired", "count", n)
+		}
+		return err
+	})
+	r.Every("complete_shows", time.Minute, svc.CompleteShows)
+	// Restaurant slots 14 days ahead; idempotent, safe to overlap with the
+	// per-restaurant jobs queued on every rule/override/hours change.
+	mat := restaurants.NewMaterialiser(pool, log)
+	r.Every("materialise_slots", 15*time.Minute, mat.All)
+	r.Every("cleanup_idempotency_keys", time.Hour, func(ctx context.Context) error {
+		n, err := q.DeleteExpiredIdempotencyKeys(ctx)
+		if n > 0 {
+			log.Info("idempotency keys purged", "count", n)
+		}
+		return err
+	})
+	r.Every("cleanup_refresh_tokens", time.Hour, func(ctx context.Context) error {
+		n, err := q.DeleteExpiredRefreshTokens(ctx)
+		if n > 0 {
+			log.Info("refresh tokens purged", "count", n)
+		}
+		return err
+	})
+	r.Handle(booking.JobRefund, svc.RefundJob)
+	r.Handle(booking.JobShowCancelled, svc.ShowCancelledJob)
+	r.Handle(booking.JobRouteTransfer, svc.RouteTransferJob)
+	r.Handle(booking.JobSettleShow, svc.SettleShowJob)
+	r.Handle(booking.JobRouteRelease, svc.RouteReleaseJob)
+	r.Handle(restaurants.JobMaterialise, mat.Job)
+
+	log.Info("worker started")
+	r.Run(ctx)
+	log.Info("worker stopped")
+}

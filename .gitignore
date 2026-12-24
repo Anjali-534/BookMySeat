@@ -1,0 +1,67 @@
+# deps
+node_modules/
+.pnp.*
+
+# env (only .env.example files are committed)
+.env
+.env.*
+!.env.example
+*.env
+!*.env.example
+
+# next
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# build output
+dist/
+build/
+
+# expo / native
+.expo/
+.expo-shared/
+expo-env.d.ts
+web-build/
+apps/user-app/android/
+apps/user-app/ios/
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
+
+# credentials and service-account keys (never commit)
+google-services.json
+GoogleService-Info.plist
+credentials.json
+*firebase-adminsdk*.json
+*service-account*.json
+*.pem
+*.key
+
+# go (binaries, test binaries, coverage)
+services/api/bin/
+services/api/tmp/
+/services/api/worker
+/services/api/migrate
+/services/api/seed
+*.exe
+*.test
+*.out
+*.coverprofile
+coverage/
+coverage.html
+
+# local scratch / caches
+.cache/
+tmp/
+*.log
+
+# os / editors
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/

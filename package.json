@@ -1,0 +1,27 @@
+{
+  "name": "bookmyseat",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "gen:types": "openapi-typescript services/api/api/openapi.yaml -o packages/types/src/api.d.ts",
+    "dev:web": "npm run dev -w @bookmyseat/web",
+    "dev:partner": "npm run dev -w @bookmyseat/partner",
+    "dev:admin": "npm run dev -w @bookmyseat/admin",
+    "dev:app": "npm run start -w @bookmyseat/user-app",
+    "build:web": "npm run build -w @bookmyseat/web",
+    "build:partner": "npm run build -w @bookmyseat/partner",
+    "build:admin": "npm run build -w @bookmyseat/admin",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  }
+}

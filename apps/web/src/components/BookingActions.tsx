@@ -1,0 +1,84 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { apiErrorMessage, formatPaise, formatShowDate, formatShowTime, type Booking } from "@bookmyseat/types";
+import { browserApi, newIdempotencyKey } from "@bookmyseat/web-core/client";
+
+/** Cancel button, plus auto-refresh while a payment or refund is in flight. */
+export function BookingActions({ booking: b }: { booking: Booking }) {
+  const router = useRouter();
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const key = useRef<string | null>(null);
+
+  const inFlight = b.status === "pending_payment" || b.refunds.some((r) => r.status === "pending" || r.status === "processing");
+  useEffect(() => {
+    if (!inFlight) return;
+    const t = setInterval(() => router.refresh(), 4000);
+    return () => clearInterval(t);
+  }, [inFlight, router]);
+
+  async function cancel() {
+    setBusy(true);
+    setError(null);
+    key.current ??= newIdempotencyKey();
+    const { data, error: err } = await browserApi.POST("/api/v1/bookings/{bookingId}/cancel", {
+      params: { path: { bookingId: b.id }, header: { "Idempotency-Key": key.current } },
+    });
+    setBusy(false);
+    if (!data) {
+      setError(apiErrorMessage(err));
+      return;
+    }
+    key.current = null;
+    setConfirming(false);
+    router.refresh();
+  }
+
+  if (b.status === "pending_payment") {
+    return <p className="text-center text-sm text-muted">Confirming your payment… this page updates automatically.</p>;
+  }
+  const c = b.cancellation;
+  if (b.status !== "confirmed") return null;
+  if (!c.cancellable) {
+    return c.reason ? <p className="text-center text-xs text-muted">{c.reason}</p> : null;
+  }
+  const freeTable = b.vertical === "restaurant" && b.total_paise === 0;
+  const until = c.deadline ? `${formatShowDate(c.deadline)}, ${formatShowTime(c.deadline)}` : "before the show";
+  return (
+    <div className="rounded-card border border-line bg-surface p-5 text-sm shadow-card">
+      {!confirming ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-muted">
+            {freeTable ? `Plans changed? Cancel free until ${until}.` : `Cancel until ${until} for a ${formatPaise(c.refund_paise)} refund.`}
+          </p>
+          <button type="button" onClick={() => setConfirming(true)} className="rounded-btn border border-danger px-4 py-2 font-medium text-danger">
+            {b.vertical === "restaurant" ? "Cancel reservation" : "Cancel booking"}
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {freeTable ? (
+            <p>Cancel your table? The restaurant is told straight away.</p>
+          ) : (
+          <p>
+            Cancel and get <span className="font-semibold">{formatPaise(c.refund_paise)}</span> back to your original payment method in 5-7
+            working days? The convenience fee isn&apos;t refunded.
+          </p>
+          )}
+          {error && <p role="alert" className="text-danger">{error}</p>}
+          <div className="flex gap-3">
+            <button type="button" onClick={cancel} disabled={busy} className="rounded-btn bg-danger px-4 py-2 font-medium text-white disabled:opacity-60">
+              {busy ? "Cancelling…" : "Yes, cancel"}
+            </button>
+            <button type="button" onClick={() => setConfirming(false)} className="rounded-btn px-4 py-2 text-muted">
+              Keep booking
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

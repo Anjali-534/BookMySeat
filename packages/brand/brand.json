@@ -1,0 +1,16 @@
+{
+  "name": "BookMySeat",
+  "shortName": "BookMySeat",
+  "tagline": "Movies, events, tables and travel — booked in seconds.",
+  "bookingCodePrefix": "BKS",
+  "supportEmail": "support@example.com",
+  "supportPhone": "+91-00000-00000",
+  "websiteUrl": "https://example.com",
+  "partnerPanelName": "BookMySeat Partner",
+  "adminPanelName": "BookMySeat Admin",
+  "mobile": {
+    "scheme": "bookmyseat",
+    "androidPackage": "com.bookmyseat.app",
+    "iosBundleId": "com.bookmyseat.app"
+  }
+}

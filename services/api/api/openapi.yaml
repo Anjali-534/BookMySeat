@@ -1,0 +1,2993 @@
+openapi: 3.1.0
+info:
+  title: BookMySeat API
+  version: 0.3.0
+  description: |
+    Phase 1 (auth, catalogue, booking, payments, partner, admin) and Phase 2 (KYC & payouts, events) surface. All money fields are integer paise. Errors always use the
+    `Error` envelope. POSTs that create or pay require an `Idempotency-Key` header.
+servers:
+  - url: http://localhost:8090
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 8, maxLength: 128, pattern: "^[A-Za-z0-9._:-]+$" }
+    PartnerId:
+      name: partnerId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [otp_invalid, rate_limited, not_found] }
+            message: { type: string }
+            request_id: { type: string }
+            details: { type: object, additionalProperties: true }
+    User:
+      type: object
+      required: [id, phone, name, email, role, home_city_id, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        phone: { type: string, examples: ["+919876543210"] }
+        name: { type: [string, "null"] }
+        email: { type: [string, "null"] }
+        role: { type: string, enum: [user, admin] }
+        home_city_id: { type: [string, "null"], format: uuid }
+        created_at: { type: string, format: date-time }
+    Session:
+      type: object
+      required: [access_token, access_expires_at, refresh_token, refresh_expires_at, token_type]
+      properties:
+        access_token: { type: string }
+        access_expires_at: { type: string, format: date-time }
+        refresh_token: { type: string }
+        refresh_expires_at: { type: string, format: date-time }
+        token_type: { type: string, const: Bearer }
+    City:
+      type: object
+      required: [id, slug, name, state]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        state: { type: string }
+    PartnerStatus:
+      type: string
+      enum: [pending, approved, rejected, suspended]
+    PartnerRole:
+      type: string
+      enum: [partner_owner, partner_manager, gate_staff]
+    BusinessType:
+      type: string
+      enum: [cinema, event_organiser, restaurant, other]
+    Membership:
+      type: object
+      required: [id, display_name, business_type, status, role]
+      properties:
+        id: { type: string, format: uuid }
+        display_name: { type: string }
+        business_type: { $ref: "#/components/schemas/BusinessType" }
+        status: { $ref: "#/components/schemas/PartnerStatus" }
+        role: { $ref: "#/components/schemas/PartnerRole" }
+    PartnerSummary:
+      type: object
+      required: [id, legal_name, display_name, business_type, status, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        legal_name: { type: string }
+        display_name: { type: string }
+        business_type: { $ref: "#/components/schemas/BusinessType" }
+        status: { $ref: "#/components/schemas/PartnerStatus" }
+        created_at: { type: string, format: date-time }
+        commission_bps: { type: integer, description: "Admin list only. Basis points (500 = 5%)" }
+        convenience_fee_paise: { type: integer, format: int64, description: "Admin list only" }
+        payout_status: { type: string, enum: [active, on_hold], description: "Admin list only" }
+        kyc_status: { type: string, enum: [draft, submitted, verified, rejected], description: "Admin list only" }
+    Partner:
+      allOf:
+        - $ref: "#/components/schemas/PartnerSummary"
+        - type: object
+          required: [contact_email, contact_phone, status_reason, convenience_fee_paise, commission_bps]
+          properties:
+            contact_email: { type: [string, "null"] }
+            contact_phone: { type: [string, "null"] }
+            status_reason: { type: [string, "null"] }
+            convenience_fee_paise: { type: integer, format: int64, description: "Per ticket, in paise" }
+            commission_bps: { type: integer, description: "Basis points (1000 = 10%)" }
+    SeatCategory:
+      type: string
+      pattern: "^[a-z0-9_-]{1,24}$"
+      description: "Id of one of the seat layout's own categories (movie layouts: classic, premium, recliner)"
+    SeatStatus:
+      type: string
+      enum: [available, held, booked]
+    BookingStatus:
+      type: string
+      enum: [pending_payment, confirmed, expired, cancelled, released]
+    Movie:
+      type: object
+      required: [id, slug, title, synopsis, duration_min, certificate, languages, genres, release_date, poster_url, banner_url]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        title: { type: string }
+        synopsis: { type: string }
+        duration_min: { type: integer }
+        certificate: { type: string, enum: [U, UA, UA7+, UA13+, UA16+, A, S] }
+        languages: { type: array, items: { type: string } }
+        genres: { type: array, items: { type: string } }
+        release_date: { type: string, format: date }
+        poster_url: { type: [string, "null"], description: "null → clients draw a placeholder poster" }
+        banner_url: { type: [string, "null"] }
+        status: { type: string, enum: [active, archived] }
+        next_show_at: { type: string, format: date-time }
+    Showtime:
+      type: object
+      required: [id, starts_at, language, format, screen_name, min_price_paise, seats_available, seat_count]
+      properties:
+        id: { type: string, format: uuid }
+        starts_at: { type: string, format: date-time }
+        language: { type: string }
+        format: { type: string }
+        screen_name: { type: string }
+        min_price_paise: { type: integer, format: int64 }
+        seats_available: { type: integer }
+        seat_count: { type: integer }
+    VenueShows:
+      type: object
+      required: [venue_id, name, address, shows]
+      properties:
+        venue_id: { type: string, format: uuid }
+        name: { type: string }
+        address: { type: string }
+        shows: { type: array, items: { $ref: "#/components/schemas/Showtime" } }
+    ShowDetail:
+      type: object
+      required: [id, starts_at, ends_at, language, format, status, bookable, movie_title, movie_slug, certificate,
+                 duration_min, poster_url, venue_id, venue_name, venue_address, screen_name, city_slug, city_name, convenience_fee_paise]
+      properties:
+        id: { type: string, format: uuid }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        language: { type: string }
+        format: { type: string }
+        status: { type: string, enum: [scheduled, cancelled, completed] }
+        bookable: { type: boolean }
+        movie_title: { type: string }
+        movie_slug: { type: string }
+        certificate: { type: string }
+        duration_min: { type: integer }
+        poster_url: { type: [string, "null"] }
+        venue_id: { type: string, format: uuid }
+        venue_name: { type: string }
+        venue_address: { type: string }
+        screen_name: { type: string }
+        city_slug: { type: string }
+        city_name: { type: string }
+        convenience_fee_paise: { type: integer, format: int64, description: "Per ticket, before 18% GST" }
+    Price:
+      type: object
+      required: [category, price_paise, taxable_paise, gst_paise, gst_rate_bps]
+      properties:
+        category: { $ref: "#/components/schemas/SeatCategory" }
+        price_paise: { type: integer, format: int64, description: "GST-inclusive (what the customer pays, as entered by the partner)" }
+        taxable_paise: { type: integer, format: int64, description: "Value before GST" }
+        gst_paise: { type: integer, format: int64 }
+        gst_rate_bps: { type: integer, description: "500 (≤ ₹100 before GST) or 1800" }
+    GSTLine:
+      type: object
+      required: [rate_bps, taxable_paise, gst_paise]
+      properties:
+        rate_bps: { type: integer }
+        taxable_paise: { type: integer, format: int64 }
+        gst_paise: { type: integer, format: int64 }
+    ScanResult:
+      type: string
+      enum: [valid, already_used, invalid, wrong_venue, wrong_show_date, confirm]
+      description: "confirm: a typed booking code passed every check; nothing admitted yet (send ticket_ids to admit)"
+    MapSeat:
+      type: object
+      required: [seat_id, row_label, seat_number, row_index, col_index, category, status]
+      properties:
+        seat_id: { type: string, format: uuid }
+        row_label: { type: string }
+        seat_number: { type: integer }
+        row_index: { type: integer, description: "0 = nearest the screen" }
+        col_index: { type: integer, description: "Grid column including aisle gaps" }
+        category: { $ref: "#/components/schemas/SeatCategory" }
+        status: { $ref: "#/components/schemas/SeatStatus" }
+    Checkout:
+      type: object
+      required: [provider, key_id, order_id, amount_paise, currency, name, description]
+      properties:
+        provider: { type: string, enum: [razorpay, fake], description: "fake = dev without keys; pay with the dev simulator" }
+        key_id: { type: string }
+        order_id: { type: string }
+        amount_paise: { type: integer, format: int64 }
+        currency: { type: string, const: INR }
+        name: { type: string }
+        description: { type: string }
+    RefundQuote:
+      type: object
+      required: [cancellable, refund_paise]
+      properties:
+        cancellable: { type: boolean }
+        refund_paise: { type: integer, format: int64, description: "Tickets only; the convenience fee isn't refunded on customer cancellation" }
+        reason: { type: string }
+        deadline: { type: string, format: date-time }
+    Refund:
+      type: object
+      required: [id, amount_paise, reason, status, created_at, processed_at]
+      properties:
+        id: { type: string, format: uuid }
+        amount_paise: { type: integer, format: int64 }
+        reason: { type: string, enum: [user_cancel, show_cancelled, late_payment, duplicate_payment, amount_mismatch, admin] }
+        status: { type: string, enum: [pending, processing, processed, failed] }
+        created_at: { type: string, format: date-time }
+        processed_at: { type: [string, "null"], format: date-time }
+    Booking:
+      type: object
+      required: [id, code, status, seat_count, ticket_amount_paise, ticket_gst_paise, fee_paise, fee_gst_paise, total_paise,
+                 hold_expires_at, confirmed_at, cancelled_at, cancel_reason, checked_in_at, created_at, show, seats, refunds, cancellation, ticket_status, tickets, ticket_gst]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, description: "Brand prefix (packages/brand, default BKS) + 8 characters" }
+        vertical: { $ref: "#/components/schemas/Vertical" }
+        status: { $ref: "#/components/schemas/BookingStatus" }
+        seat_count: { type: integer }
+        ticket_amount_paise: { type: integer, format: int64, description: "Sum of seat prices, GST-inclusive" }
+        ticket_gst_paise: { type: integer, format: int64 }
+        fee_paise: { type: integer, format: int64, description: "Convenience fee before GST" }
+        fee_gst_paise: { type: integer, format: int64 }
+        total_paise: { type: integer, format: int64 }
+        hold_expires_at: { type: string, format: date-time }
+        confirmed_at: { type: [string, "null"], format: date-time }
+        cancelled_at: { type: [string, "null"], format: date-time }
+        cancel_reason: { type: [string, "null"], enum: [user, show_cancelled, late_payment, amount_mismatch, admin, null] }
+        checked_in_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        show:
+          type: object
+          required: [id, vertical, starts_at, ends_at, language, format, status, title, slug, rating, hall_name, movie_title, movie_slug, poster_url, certificate, venue_id, venue_name, venue_address, screen_name]
+          description: "The show or event session. title/slug/rating/hall_name are generic; movie_* and screen_name are kept for older clients."
+          properties:
+            id: { type: string, format: uuid }
+            vertical: { $ref: "#/components/schemas/Vertical" }
+            title: { type: string }
+            slug: { type: string }
+            rating: { type: string, description: "Certificate (movies) or age limit such as 16+ (events)" }
+            hall_name: { type: string, description: "Screen or hall; empty for general admission" }
+            venue_id: { type: string, format: uuid }
+            starts_at: { type: string, format: date-time }
+            ends_at: { type: string, format: date-time }
+            language: { type: string }
+            format: { type: string }
+            status: { type: string }
+            movie_title: { type: string }
+            movie_slug: { type: string }
+            poster_url: { type: [string, "null"] }
+            certificate: { type: string }
+            venue_name: { type: string }
+            venue_address: { type: string }
+            screen_name: { type: string }
+        seats:
+          type: array
+          items:
+            type: object
+            required: [seat_id, kind, label, category, price_paise, taxable_paise, gst_paise, gst_rate_bps]
+            description: "Every ticket line: seats and GA tickets. GST values are copied at hold time."
+            properties:
+              seat_id: { type: [string, "null"], format: uuid, description: "null for GA tickets" }
+              kind: { type: string, enum: [seat, ga_ticket, reservation] }
+              label: { type: string, description: "Seat label, ticket type, or 'Table for N'" }
+              category: { type: string, description: "Layout category, or ga for GA tickets" }
+              price_paise: { type: integer, format: int64 }
+              taxable_paise: { type: integer, format: int64 }
+              gst_paise: { type: integer, format: int64 }
+              gst_rate_bps: { type: integer }
+        refunds: { type: array, items: { $ref: "#/components/schemas/Refund" } }
+        cancellation: { $ref: "#/components/schemas/RefundQuote" }
+        ticket_status: { type: string, enum: [none, valid, used, void], description: "Booking-level: used once every seat has been scanned" }
+        tickets:
+          type: array
+          description: "One ticket (and QR) per person: per seat, or per GA ticket"
+          items:
+            type: object
+            required: [ticket_id, kind, seat_label, status, checked_in_at, qr_token]
+            properties:
+              ticket_id: { type: string, format: uuid }
+              kind: { type: string, enum: [seat, ga_ticket, reservation] }
+              seat_label: { type: string }
+              status: { type: string, enum: [none, valid, used, void] }
+              checked_in_at: { type: [string, "null"], format: date-time }
+              qr_token:
+                type: [string, "null"]
+                description: "Compact Ed25519-signed token (ticket id + expiry, base64url) to render as a QR code; null unless the ticket is valid or used"
+        ticket_gst: { type: array, items: { $ref: "#/components/schemas/GSTLine" }, description: "Ticket GST grouped by rate" }
+        reservation:
+          oneOf: [{ $ref: "#/components/schemas/BookingReservation" }, { type: "null" }]
+          description: "Restaurant bookings only (the table: party, mode, status)"
+    BookingSummary:
+      type: object
+      required: [id, code, vertical, status, seat_count, total_paise, created_at, hold_expires_at, starts_at, title, movie_title, poster_url, venue_name, hall_name, seats]
+      description: "My Bookings row (movies, events and restaurant tables mixed, newest first)"
+      properties:
+        id: { type: string, format: uuid }
+        vertical: { $ref: "#/components/schemas/Vertical" }
+        title: { type: string }
+        hall_name: { type: string }
+        code: { type: string }
+        status: { $ref: "#/components/schemas/BookingStatus" }
+        seat_count: { type: integer }
+        total_paise: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }
+        hold_expires_at: { type: string, format: date-time }
+        starts_at: { type: string, format: date-time }
+        movie_title: { type: string }
+        poster_url: { type: [string, "null"] }
+        venue_name: { type: string }
+        seats: { type: string, examples: ["A1, A2"] }
+    Venue:
+      type: object
+      required: [id, partner_id, city_id, name, address, status, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        partner_id: { type: string, format: uuid }
+        city_id: { type: string, format: uuid }
+        name: { type: string }
+        address: { type: string }
+        venue_type: { type: string, enum: [cinema, event_venue, restaurant, other] }
+        capacity: { type: [integer, "null"], description: "Caps the total GA quota of a session" }
+        lat: { type: [number, "null"] }
+        lng: { type: [number, "null"] }
+        status: { type: string, enum: [active, inactive] }
+        created_at: { type: string, format: date-time }
+        city_name: { type: string }
+        screen_count: { type: integer }
+    Screen:
+      type: object
+      required: [id, venue_id, name, seat_count]
+      properties:
+        id: { type: string, format: uuid }
+        venue_id: { type: string, format: uuid }
+        name: { type: string }
+        seat_count: { type: integer }
+        venue_name: { type: string }
+        city_name: { type: string }
+    RowSpec:
+      type: object
+      required: [label, seats, category]
+      properties:
+        label: { type: string, pattern: "^[A-Z]{1,2}$" }
+        seats: { type: integer, minimum: 1, maximum: 40 }
+        category: { $ref: "#/components/schemas/SeatCategory" }
+        aisles_after: { type: array, items: { type: integer }, description: "Leave a gap after these seat numbers" }
+        offset: { type: integer, minimum: 0, maximum: 20, description: "Empty columns before seat 1" }
+    ScreenSeat:
+      type: object
+      required: [id, row_label, seat_number, row_index, col_index, category]
+      properties:
+        id: { type: string, format: uuid }
+        row_label: { type: string }
+        seat_number: { type: integer }
+        row_index: { type: integer }
+        col_index: { type: integer }
+        category: { $ref: "#/components/schemas/SeatCategory" }
+    Show:
+      type: object
+      required: [id, screen_id, movie_id, starts_at, ends_at, language, format, status, cancel_reason]
+      properties:
+        id: { type: string, format: uuid }
+        screen_id: { type: string, format: uuid }
+        movie_id: { type: string, format: uuid }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        language: { type: string }
+        format: { type: string }
+        status: { type: string, enum: [scheduled, cancelled, completed] }
+        cancel_reason: { type: [string, "null"] }
+    PartnerShow:
+      type: object
+      required: [id, starts_at, ends_at, language, format, status, movie_title, screen_name, venue_name, seat_count, seats_booked, ticket_sales_paise]
+      properties:
+        id: { type: string, format: uuid }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        language: { type: string }
+        format: { type: string }
+        status: { type: string, enum: [scheduled, cancelled, completed] }
+        movie_title: { type: string }
+        screen_name: { type: string }
+        venue_name: { type: string }
+        seat_count: { type: integer }
+        seats_booked: { type: integer }
+        ticket_sales_paise: { type: integer, format: int64 }
+    PartnerBooking:
+      type: object
+      required: [id, code, status, seat_count, ticket_amount_paise, confirmed_at, checked_in_at, seats]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        status: { $ref: "#/components/schemas/BookingStatus" }
+        seat_count: { type: integer }
+        ticket_amount_paise: { type: integer, format: int64 }
+        confirmed_at: { type: [string, "null"], format: date-time }
+        checked_in_at: { type: [string, "null"], format: date-time }
+        seats: { type: string }
+    Settlement:
+      type: object
+      description: |
+        One completed show. TCS = 0.5% of taxable_value_paise (ticket value EXCLUDING GST).
+        TDS = 0.1% of ticket_gross_paise (gross amount credited, GST-inclusive). Per-booking lines are
+        rounded half-up to the paisa and summed.
+      required: [id, show_id, partner_id, booking_count, seat_count, ticket_gross_paise, ticket_gst_paise, taxable_value_paise,
+                 commission_paise, commission_gst_paise, tcs_paise, tds_paise, net_payable_paise, payout_mode, status, created_at, starts_at, movie_title]
+      properties:
+        id: { type: string, format: uuid }
+        show_id: { type: string, format: uuid }
+        partner_id: { type: string, format: uuid }
+        booking_count: { type: integer }
+        seat_count: { type: integer }
+        ticket_gross_paise: { type: integer, format: int64 }
+        ticket_gst_paise: { type: integer, format: int64 }
+        taxable_value_paise: { type: integer, format: int64 }
+        commission_paise: { type: integer, format: int64 }
+        commission_gst_paise: { type: integer, format: int64 }
+        tcs_paise: { type: integer, format: int64 }
+        tds_paise: { type: integer, format: int64 }
+        net_payable_paise: { type: integer, format: int64 }
+        payout_mode: { type: string, enum: [route, manual] }
+        status: { type: string, enum: [pending, released, paid] }
+        created_at: { type: string, format: date-time }
+        starts_at: { type: string, format: date-time }
+        movie_title: { type: string }
+        screen_name: { type: string }
+        partner_name: { type: string }
+    CheckinBooking:
+      type: object
+      required: [code, seat_count]
+      properties:
+        code: { type: string }
+        vertical: { $ref: "#/components/schemas/Vertical" }
+        title: { type: string, description: "Movie or event title" }
+        movie_title: { type: string, description: "Same as title (older clients)" }
+        screen_name: { type: string, description: "Screen or hall; empty for general admission" }
+        venue_name: { type: string }
+        seats: { type: string }
+        seat_count: { type: integer }
+        starts_at: { type: string, format: date-time }
+        checked_in_at: { type: [string, "null"], format: date-time }
+        reservation:
+          type: object
+          description: "Restaurant bookings only"
+          required: [booking_id, party_size, status, special_request, mode]
+          properties:
+            booking_id: { type: string, format: uuid }
+            party_size: { type: integer }
+            status: { $ref: "#/components/schemas/ReservationStatus" }
+            special_request: { type: string }
+            mode: { $ref: "#/components/schemas/ReservationMode" }
+    Vertical:
+      type: string
+      enum: [movie, event, restaurant]
+    LayoutCategory:
+      type: object
+      description: A seat category defined by the seat layout itself (max 8 per layout). Movie layouts have classic, premium and recliner.
+      required: [id, name, colour, sort]
+      properties:
+        id: { $ref: "#/components/schemas/SeatCategory" }
+        name: { type: string, maxLength: 40 }
+        colour: { type: string, pattern: "^#[0-9a-f]{6}$", description: "Lower-case hex, e.g. #16a34a" }
+        sort: { type: integer }
+        seat_count: { type: integer, description: "Partner layout editor only" }
+    EventCategory:
+      type: object
+      required: [slug, name, default_gst_rate_bps, sort, active]
+      properties:
+        slug: { type: string }
+        name: { type: string }
+        default_gst_rate_bps: { type: integer, description: "Default GST for new ticket types (admin-managed; TODO(CA) confirm per category)" }
+        sort: { type: integer }
+        active: { type: boolean }
+    GSTRate:
+      type: object
+      required: [rate_bps, label, active]
+      properties:
+        rate_bps: { type: integer, examples: [0, 1800, 4000] }
+        label: { type: string }
+        active: { type: boolean }
+    LineupEntry:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, maxLength: 80 }
+        role: { type: string, maxLength: 60 }
+    EventContent:
+      type: object
+      description: Everything public about an event. On a published event, a change becomes a pending revision.
+      required: [title, category, duration_min]
+      properties:
+        title: { type: string, minLength: 2, maxLength: 140 }
+        category: { type: string }
+        description: { type: string, maxLength: 5000 }
+        lineup: { type: array, maxItems: 30, items: { $ref: "#/components/schemas/LineupEntry" } }
+        language: { type: string }
+        age_limit: { type: integer, minimum: 0, maximum: 21 }
+        duration_min: { type: integer, minimum: 15, maximum: 1440 }
+        terms: { type: string, maxLength: 5000 }
+        poster_url: { type: [string, "null"], description: "https only" }
+        banner_url: { type: [string, "null"], description: "https only" }
+    EventStatus:
+      type: string
+      enum: [draft, pending_review, published, rejected, cancelled]
+    PartnerEvent:
+      allOf:
+        - $ref: "#/components/schemas/EventContent"
+        - type: object
+          required: [id, slug, status, review_reason, featured_rank, submitted_at, published_at]
+          properties:
+            id: { type: string, format: uuid }
+            slug: { type: string }
+            status: { $ref: "#/components/schemas/EventStatus" }
+            review_reason: { type: [string, "null"] }
+            featured_rank: { type: [integer, "null"] }
+            submitted_at: { type: [string, "null"], format: date-time }
+            published_at: { type: [string, "null"], format: date-time }
+    EventRevision:
+      type: object
+      required: [id, status, reason, content, created_at, reviewed_at]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [pending, approved, rejected] }
+        reason: { type: [string, "null"], description: "Shown to the partner when rejected" }
+        content: { $ref: "#/components/schemas/EventContent" }
+        created_at: { type: string, format: date-time }
+        reviewed_at: { type: [string, "null"], format: date-time }
+    PartnerEventRow:
+      type: object
+      required: [id, slug, title, category, status, review_reason, created_at, featured_rank, session_count, next_session_at, has_pending_revision]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        title: { type: string }
+        category: { type: string }
+        status: { $ref: "#/components/schemas/EventStatus" }
+        review_reason: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        featured_rank: { type: [integer, "null"] }
+        session_count: { type: integer }
+        next_session_at: { type: string, format: date-time }
+        has_pending_revision: { type: boolean }
+    PolicyTier:
+      type: object
+      required: [hours_before, refund_bps]
+      properties:
+        hours_before: { type: integer, minimum: 1, maximum: 720 }
+        refund_bps: { type: integer, minimum: 1, maximum: 10000 }
+    CancellationPolicy:
+      type: object
+      description: "Up to 5 tiers. Cancelling at least hours_before the start refunds refund_bps of the tickets. No tiers = no customer cancellation."
+      required: [tiers]
+      properties:
+        tiers: { type: array, maxItems: 5, items: { $ref: "#/components/schemas/PolicyTier" } }
+    PartnerSession:
+      type: object
+      required: [id, venue_id, screen_id, starts_at, ends_at, seating_mode, status, cancel_reason, cancellation_policy]
+      properties:
+        id: { type: string, format: uuid }
+        event_id: { type: string, format: uuid }
+        venue_id: { type: string, format: uuid }
+        screen_id: { type: [string, "null"], format: uuid, description: "Seated sessions: the seat layout" }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        seating_mode: { type: string, enum: [ga, seated] }
+        status: { type: string, enum: [scheduled, cancelled, completed] }
+        cancel_reason: { type: [string, "null"] }
+        cancellation_policy: { $ref: "#/components/schemas/CancellationPolicy" }
+        venue_name: { type: string }
+        screen_name: { type: [string, "null"] }
+        event_title: { type: string, description: "Session detail only" }
+        event_category: { type: string, description: "Session detail only" }
+        event_status: { $ref: "#/components/schemas/EventStatus" }
+        venue_capacity: { type: [integer, "null"] }
+        tickets_sold: { type: integer, description: "Event detail list only" }
+        ticket_sales_paise: { type: integer, format: int64 }
+    TicketType:
+      type: object
+      required: [id, session_id, name, description, seat_category, price_paise, gst_rate_bps, quota, reserved, sold, per_order_max, sale_starts_at, sale_ends_at, sort, status]
+      properties:
+        id: { type: string, format: uuid }
+        session_id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        seat_category: { type: [string, "null"], description: "Seated: the layout category this type prices" }
+        price_paise: { type: integer, format: int64, description: "GST-inclusive. Changes apply to new holds only." }
+        gst_rate_bps: { type: integer }
+        quota: { type: integer, description: "GA: tickets for sale. Seated: seats in the category." }
+        reserved: { type: integer, description: "GA: held by unpaid bookings" }
+        sold: { type: integer, description: "GA only" }
+        per_order_max: { type: integer }
+        sale_starts_at: { type: string, format: date-time }
+        sale_ends_at: { type: string, format: date-time }
+        sort: { type: integer }
+        status: { type: string, enum: [active, hidden] }
+        tickets_sold: { type: integer, description: "Partner session view: confirmed tickets of this type (GA and seated)" }
+        revenue_paise: { type: integer, format: int64 }
+    TicketTypeInput:
+      type: object
+      required: [name, price_paise]
+      properties:
+        name: { type: string, maxLength: 60 }
+        description: { type: string, maxLength: 300 }
+        seat_category: { type: [string, "null"], description: "Required for seated sessions" }
+        price_paise: { type: integer, format: int64, minimum: 100, maximum: 10000000 }
+        gst_rate_bps: { type: [integer, "null"], description: "One of the active GST rates; default: the category's default" }
+        quota: { type: integer, description: "GA only; all GA quotas together ≤ venue capacity" }
+        per_order_max: { type: integer, minimum: 1, maximum: 10, default: 10 }
+        sale_starts_at: { type: [string, "null"], format: date-time, description: "Default now" }
+        sale_ends_at: { type: [string, "null"], format: date-time, description: "Default the session start; never after it ends" }
+        sort: { type: integer }
+        status: { type: string, enum: [active, hidden] }
+    CityEvent:
+      type: object
+      required: [id, slug, title, category, language, age_limit, duration_min, poster_url, banner_url, next_session_at, session_count, venue_name, min_price_paise]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        title: { type: string }
+        category: { type: string }
+        language: { type: string }
+        age_limit: { type: integer }
+        duration_min: { type: integer }
+        poster_url: { type: [string, "null"] }
+        banner_url: { type: [string, "null"] }
+        next_session_at: { type: string, format: date-time }
+        session_count: { type: integer }
+        venue_name: { type: string }
+        min_price_paise: { type: integer, format: int64 }
+    FeaturedEvent:
+      type: object
+      required: [id, slug, title, category, poster_url, banner_url, featured_rank, next_session_at]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        title: { type: string }
+        category: { type: string }
+        poster_url: { type: [string, "null"] }
+        banner_url: { type: [string, "null"] }
+        featured_rank: { type: [integer, "null"] }
+        next_session_at: { type: string, format: date-time }
+    Banner:
+      type: object
+      required: [id, vertical, title, subtitle, image_url, link_url, sort]
+      properties:
+        id: { type: string, format: uuid }
+        vertical: { type: string, enum: [movies, events, restaurants] }
+        city_id: { type: [string, "null"], format: uuid }
+        title: { type: string }
+        subtitle: { type: string }
+        image_url: { type: [string, "null"] }
+        link_url: { type: string, description: "A /path or an https URL" }
+        sort: { type: integer }
+        active: { type: boolean }
+        starts_at: { type: [string, "null"], format: date-time }
+        ends_at: { type: [string, "null"], format: date-time }
+    PublicEvent:
+      type: object
+      required: [id, slug, title, category, category_name, description, lineup, language, age_limit, duration_min, terms, poster_url, banner_url]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        title: { type: string }
+        category: { type: string }
+        category_name: { type: string }
+        description: { type: string }
+        lineup: { type: array, items: { $ref: "#/components/schemas/LineupEntry" } }
+        language: { type: string }
+        age_limit: { type: integer }
+        duration_min: { type: integer }
+        terms: { type: string }
+        poster_url: { type: [string, "null"] }
+        banner_url: { type: [string, "null"] }
+    PublicSession:
+      type: object
+      required: [id, starts_at, ends_at, seating_mode, venue_id, venue_name, venue_address, map_url, city_slug, screen_name, min_price_paise, remaining, cancellation_policy]
+      properties:
+        id: { type: string, format: uuid }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        seating_mode: { type: string, enum: [ga, seated] }
+        venue_id: { type: string, format: uuid }
+        venue_name: { type: string }
+        venue_address: { type: string }
+        map_url: { type: string, description: "Google Maps search link" }
+        city_slug: { type: string }
+        screen_name: { type: [string, "null"] }
+        min_price_paise: { type: integer, format: int64 }
+        remaining: { type: integer }
+        cancellation_policy: { $ref: "#/components/schemas/CancellationPolicy" }
+    PublicTicketType:
+      type: object
+      required: [id, name, description, seat_category, per_order_max, on_sale, sale_starts_at, sale_ends_at, remaining, price_paise, taxable_paise, gst_paise, gst_rate_bps]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        seat_category: { type: [string, "null"] }
+        per_order_max: { type: integer }
+        on_sale: { type: boolean }
+        sale_starts_at: { type: string, format: date-time }
+        sale_ends_at: { type: string, format: date-time }
+        remaining: { type: integer }
+        price_paise: { type: integer, format: int64 }
+        taxable_paise: { type: integer, format: int64 }
+        gst_paise: { type: integer, format: int64 }
+        gst_rate_bps: { type: integer }
+    SessionDetail:
+      type: object
+      required: [id, event_id, event_slug, event_title, category, age_limit, language, poster_url, terms, starts_at, ends_at, seating_mode, status, bookable,
+                 venue_id, venue_name, venue_address, map_url, screen_name, city_slug, city_name, convenience_fee_paise, cancellation_policy]
+      properties:
+        id: { type: string, format: uuid }
+        event_id: { type: string, format: uuid }
+        event_slug: { type: string }
+        event_title: { type: string }
+        category: { type: string }
+        age_limit: { type: integer }
+        language: { type: string }
+        poster_url: { type: [string, "null"] }
+        terms: { type: string }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        seating_mode: { type: string, enum: [ga, seated] }
+        status: { type: string, enum: [scheduled, cancelled, completed] }
+        bookable: { type: boolean }
+        venue_id: { type: string, format: uuid }
+        venue_name: { type: string }
+        venue_address: { type: string }
+        map_url: { type: string }
+        screen_name: { type: [string, "null"] }
+        city_slug: { type: string }
+        city_name: { type: string }
+        convenience_fee_paise: { type: integer, format: int64 }
+        cancellation_policy: { $ref: "#/components/schemas/CancellationPolicy" }
+    KYC:
+      type: object
+      description: Never contains a full PAN or account number (last 4 only), for partners and admins alike.
+      required: [legal_name, pan_last4, gstin, legal_address, status, reject_reason, submitted_at, reviewed_at]
+      properties:
+        legal_name: { type: [string, "null"] }
+        pan_last4: { type: [string, "null"] }
+        gstin: { type: [string, "null"] }
+        legal_address: { type: [string, "null"] }
+        status: { type: string, enum: [draft, submitted, verified, rejected] }
+        reject_reason: { type: [string, "null"] }
+        submitted_at: { type: [string, "null"], format: date-time }
+        reviewed_at: { type: [string, "null"], format: date-time }
+    BankAccount:
+      type: object
+      required: [id, holder_name, account_last4, ifsc, is_primary, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        holder_name: { type: string }
+        account_last4: { type: string }
+        ifsc: { type: string }
+        is_primary: { type: boolean }
+        created_at: { type: string, format: date-time }
+    Payout:
+      type: object
+      required: [status, hold_reason, bank_verified_at]
+      properties:
+        status: { type: string, enum: [active, on_hold], description: "on_hold after any bank detail change, until an admin re-verifies" }
+        hold_reason: { type: [string, "null"] }
+        bank_verified_at: { type: [string, "null"], format: date-time }
+    KYCBundle:
+      type: object
+      required: [kyc, bank_accounts, payout]
+      properties:
+        kyc: { oneOf: [{ $ref: "#/components/schemas/KYC" }, { type: "null" }] }
+        bank_accounts: { type: array, items: { $ref: "#/components/schemas/BankAccount" } }
+        payout: { $ref: "#/components/schemas/Payout" }
+    ReviewQueueItem:
+      type: object
+      required: [kind, ref_id, event_id, title, category, partner_name, partner_id, submitted_at]
+      properties:
+        kind: { type: string, enum: [event, revision] }
+        ref_id: { type: string, format: uuid, description: "Event id or revision id" }
+        event_id: { type: string, format: uuid }
+        title: { type: string }
+        category: { type: string }
+        partner_name: { type: string }
+        partner_id: { type: string, format: uuid }
+        submitted_at: { type: string, format: date-time }
+    AdmissionCount:
+      type: object
+      required: [target_id, vertical, title, hall_name, starts_at, admitted, total]
+      properties:
+        target_id: { type: string, format: uuid, description: "Show or session id" }
+        vertical: { $ref: "#/components/schemas/Vertical" }
+        title: { type: string }
+        hall_name: { type: string }
+        starts_at: { type: string, format: date-time }
+        admitted: { type: integer }
+        total: { type: integer }
+    BannerInput:
+      type: object
+      required: [vertical, title]
+      properties:
+        vertical: { type: string, enum: [movies, events, restaurants] }
+        city_id: { type: [string, "null"], format: uuid, description: "null = every city" }
+        title: { type: string, minLength: 2, maxLength: 80 }
+        subtitle: { type: string, maxLength: 160 }
+        image_url: { type: [string, "null"] }
+        link_url: { type: string, description: "A /path or an https URL" }
+        starts_at: { type: [string, "null"], format: date-time }
+        ends_at: { type: [string, "null"], format: date-time }
+        sort: { type: integer }
+        active: { type: boolean }
+    PartnerEventDetail:
+      type: object
+      required: [event, latest_revision, sessions]
+      properties:
+        event: { $ref: "#/components/schemas/PartnerEvent" }
+        latest_revision: { oneOf: [{ $ref: "#/components/schemas/EventRevision" }, { type: "null" }] }
+        sessions: { type: array, items: { $ref: "#/components/schemas/PartnerSession" } }
+    BookingReservation:
+      type: object
+      required: [party_size, mode, status, special_request, deposit_per_cover_paise, deposit_paise, cancellation_policy, arrived_at, seated_at, no_show_at, restaurant_id, slot_id]
+      properties:
+        party_size: { type: integer, minimum: 1, maximum: 20 }
+        mode: { $ref: "#/components/schemas/ReservationMode" }
+        status: { $ref: "#/components/schemas/ReservationStatus" }
+        special_request: { type: string }
+        deposit_per_cover_paise: { type: integer, format: int64 }
+        deposit_paise: { type: integer, format: int64, description: "Deposit paid (0 for free). Collected on the restaurant's behalf and deducted from the bill." }
+        cancellation_policy: { $ref: "#/components/schemas/CancellationPolicy" }
+        arrived_at: { type: [string, "null"], format: date-time }
+        seated_at: { type: [string, "null"], format: date-time }
+        no_show_at: { type: [string, "null"], format: date-time }
+        restaurant_id: { type: string, format: uuid }
+        slot_id: { type: string, format: uuid }
+    ReservationMode:
+      type: string
+      enum: [free, deposit]
+    ReservationStatus:
+      type: string
+      enum: [booked, arrived, seated, no_show]
+    RestaurantStatus:
+      type: string
+      enum: [draft, pending_review, published, rejected, suspended]
+    Cuisine:
+      type: object
+      required: [slug, name, sort, active]
+      properties:
+        slug: { type: string }
+        name: { type: string }
+        sort: { type: integer }
+        active: { type: boolean }
+    OpeningPeriod:
+      type: object
+      required: [open, close]
+      properties:
+        open: { type: integer, minimum: 0, maximum: 1439, description: "Minutes after midnight IST" }
+        close: { type: integer, minimum: 1, maximum: 1440, description: "Minutes after midnight IST (1440 = midnight)" }
+    OpeningHours:
+      type: object
+      description: "Weekday key (sun, mon, tue, wed, thu, fri, sat) → up to 3 periods. A missing or empty day is closed."
+      additionalProperties: { type: array, maxItems: 3, items: { $ref: "#/components/schemas/OpeningPeriod" } }
+    RestaurantContent:
+      type: object
+      description: "Edits to a published restaurant's content become a pending revision"
+      required: [name, description, cuisines, photos]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 120 }
+        description: { type: string, maxLength: 3000 }
+        cuisines: { type: array, maxItems: 8, items: { type: string }, description: "Cuisine slugs (GET /cuisines)" }
+        photos: { type: array, maxItems: 8, items: { type: string, pattern: "^https://" } }
+    RestaurantSettings:
+      type: object
+      description: "Apply at once, even on a published restaurant"
+      required: [cost_for_two_paise, veg_only, amenities, opening_hours, reservation_mode, deposit_per_cover_paise, deposit_gst_rate_bps, cancellation_policy, max_party_size, booking_lead_min, dining_duration_min]
+      properties:
+        cost_for_two_paise: { type: integer, format: int64, minimum: 10000, maximum: 10000000 }
+        veg_only: { type: boolean }
+        amenities: { type: array, maxItems: 20, items: { type: string } }
+        opening_hours: { $ref: "#/components/schemas/OpeningHours" }
+        reservation_mode: { $ref: "#/components/schemas/ReservationMode" }
+        deposit_per_cover_paise: { type: integer, format: int64, description: "Required (≥ 100) for deposit mode" }
+        deposit_gst_rate_bps: { type: integer, description: "One of GET /gst-rates; default 0 (TODO(CA))" }
+        cancellation_policy: { $ref: "#/components/schemas/CancellationPolicy" }
+        max_party_size: { type: integer, minimum: 1, maximum: 20, description: "Default 20" }
+        booking_lead_min: { type: integer, minimum: 0, maximum: 1440, description: "Reservations close this many minutes before a slot. Default 30" }
+        dining_duration_min: { type: integer, minimum: 15, maximum: 480, description: "Default 90" }
+    RestaurantInput:
+      type: object
+      description: "Content + settings. Only name, cost_for_two_paise and reservation_mode are required; the rest default."
+      required: [name, cost_for_two_paise, reservation_mode]
+      properties:
+        venue_id: { type: string, format: uuid, description: "Create only: one of the partner's venues of type restaurant" }
+        name: { type: string, minLength: 2, maxLength: 120 }
+        description: { type: string, maxLength: 3000 }
+        cuisines: { type: array, maxItems: 8, items: { type: string } }
+        photos: { type: array, maxItems: 8, items: { type: string, pattern: "^https://" } }
+        cost_for_two_paise: { type: integer, format: int64, minimum: 10000, maximum: 10000000 }
+        veg_only: { type: boolean }
+        amenities: { type: array, maxItems: 20, items: { type: string } }
+        opening_hours: { $ref: "#/components/schemas/OpeningHours" }
+        reservation_mode: { $ref: "#/components/schemas/ReservationMode" }
+        deposit_per_cover_paise: { type: integer, format: int64 }
+        deposit_gst_rate_bps: { type: integer }
+        cancellation_policy: { $ref: "#/components/schemas/CancellationPolicy" }
+        max_party_size: { type: integer, minimum: 1, maximum: 20 }
+        booking_lead_min: { type: integer, minimum: 0, maximum: 1440 }
+        dining_duration_min: { type: integer, minimum: 15, maximum: 480 }
+    PartnerRestaurant:
+      allOf:
+        - { $ref: "#/components/schemas/RestaurantContent" }
+        - { $ref: "#/components/schemas/RestaurantSettings" }
+        - type: object
+          required: [id, slug, venue_id, status, review_reason, submitted_at, published_at]
+          properties:
+            id: { type: string, format: uuid }
+            slug: { type: string }
+            venue_id: { type: string, format: uuid }
+            status: { $ref: "#/components/schemas/RestaurantStatus" }
+            review_reason: { type: [string, "null"] }
+            submitted_at: { type: [string, "null"], format: date-time }
+            published_at: { type: [string, "null"], format: date-time }
+    RestaurantRevision:
+      type: object
+      required: [id, status, reason, content, created_at, reviewed_at]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [pending, approved, rejected] }
+        reason: { type: [string, "null"] }
+        content: { $ref: "#/components/schemas/RestaurantContent" }
+        created_at: { type: string, format: date-time }
+        reviewed_at: { type: [string, "null"], format: date-time }
+    SlotRule:
+      type: object
+      required: [weekday, start_min, end_min, interval_min, covers_per_slot]
+      description: "Must sit inside one opening period of that weekday (422 rule_outside_hours otherwise)"
+      properties:
+        weekday: { type: integer, minimum: 0, maximum: 6, description: "0 = Sunday" }
+        start_min: { type: integer, minimum: 0, maximum: 1439 }
+        end_min: { type: integer, minimum: 1, maximum: 1440 }
+        interval_min: { type: integer, enum: [15, 30, 45, 60, 90, 120] }
+        covers_per_slot: { type: integer, minimum: 1, maximum: 500 }
+        offer_text: { type: [string, "null"], maxLength: 80 }
+    SlotOverride:
+      type: object
+      required: [date, closed, covers_per_slot, note]
+      description: "Closes a day or changes capacity; never adds slots"
+      properties:
+        date: { type: string, format: date }
+        closed: { type: boolean }
+        covers_per_slot: { type: [integer, "null"] }
+        note: { type: string }
+    PartnerRestaurantDetail:
+      type: object
+      required: [restaurant, latest_revision, slot_rules, overrides]
+      properties:
+        restaurant: { $ref: "#/components/schemas/PartnerRestaurant" }
+        latest_revision: { oneOf: [{ $ref: "#/components/schemas/RestaurantRevision" }, { type: "null" }] }
+        slot_rules: { type: array, items: { $ref: "#/components/schemas/SlotRule" } }
+        overrides: { type: array, items: { $ref: "#/components/schemas/SlotOverride" } }
+    PartnerRestaurantRow:
+      type: object
+      required: [id, slug, name, status, review_reason, reservation_mode, created_at, venue_id, venue_name, has_pending_revision, rule_count]
+      properties:
+        venue_id: { type: string, format: uuid }
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        status: { $ref: "#/components/schemas/RestaurantStatus" }
+        review_reason: { type: [string, "null"] }
+        reservation_mode: { $ref: "#/components/schemas/ReservationMode" }
+        created_at: { type: string, format: date-time }
+        venue_name: { type: string }
+        has_pending_revision: { type: boolean }
+        rule_count: { type: integer }
+    PartnerSlot:
+      type: object
+      required: [id, starts_at, ends_at, covers_total, covers_reserved, covers_booked, offer_text, offer_manual, blocked, retired, status, cancel_reason]
+      properties:
+        id: { type: string, format: uuid }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        covers_total: { type: integer }
+        covers_reserved: { type: integer, description: "Held by deposits awaiting payment" }
+        covers_booked: { type: integer }
+        offer_text: { type: [string, "null"] }
+        offer_manual: { type: boolean, description: "Set by hand on this slot; the rule's offer no longer overwrites it" }
+        blocked: { type: boolean }
+        retired: { type: boolean, description: "The rules no longer make this slot; kept because it has reservations" }
+        status: { type: string, enum: [scheduled, cancelled, completed] }
+        cancel_reason: { type: [string, "null"] }
+    PartnerReservation:
+      type: object
+      description: "One reservation in the partner's day view: the guest's first name and last 4 phone digits only"
+      required: [booking_id, code, booking_status, cancel_reason, status, party_size, mode, special_request, guest_name, phone_last4, starts_at,
+                 confirmed_at, arrived_at, seated_at, no_show_at, new, deposit_paise, commission_paise, commission_gst_paise, tcs_paise, tds_paise, partner_net_paise, money_note]
+      properties:
+        booking_id: { type: string, format: uuid }
+        code: { type: string }
+        booking_status: { type: string, enum: [confirmed, cancelled] }
+        cancel_reason: { type: [string, "null"] }
+        status: { $ref: "#/components/schemas/ReservationStatus" }
+        party_size: { type: integer }
+        mode: { $ref: "#/components/schemas/ReservationMode" }
+        special_request: { type: string }
+        guest_name: { type: string }
+        phone_last4: { type: string }
+        starts_at: { type: string, format: date-time }
+        confirmed_at: { type: [string, "null"], format: date-time }
+        arrived_at: { type: [string, "null"], format: date-time }
+        seated_at: { type: [string, "null"], format: date-time }
+        no_show_at: { type: [string, "null"], format: date-time }
+        new: { type: boolean, description: "Confirmed after this user last marked the list seen" }
+        deposit_paise: { type: integer, format: int64 }
+        commission_paise: { type: integer, format: int64 }
+        commission_gst_paise: { type: integer, format: int64 }
+        tcs_paise: { type: integer, format: int64 }
+        tds_paise: { type: integer, format: int64 }
+        partner_net_paise: { type: integer, format: int64 }
+        money_note: { type: string, examples: ["Guest paid ₹1000 deposit; deduct ₹1000 from the bill; you receive ₹944 after commission."] }
+    ReservationSlot:
+      allOf:
+        - { $ref: "#/components/schemas/PartnerSlot" }
+        - type: object
+          required: [covers_left, reservations]
+          properties:
+            covers_left: { type: integer }
+            reservations: { type: array, items: { $ref: "#/components/schemas/PartnerReservation" } }
+    ReservationDay:
+      type: object
+      required: [date, restaurant, slots, covers, new_count, seen_at, poll_seconds]
+      properties:
+        date: { type: string, format: date }
+        restaurant: { type: object, required: [id, name, status], properties: { id: { type: string, format: uuid }, name: { type: string }, status: { $ref: "#/components/schemas/RestaurantStatus" } } }
+        slots: { type: array, items: { $ref: "#/components/schemas/ReservationSlot" } }
+        covers: { type: object, description: "Covers by reservation status (confirmed only)", additionalProperties: { type: integer } }
+        new_count: { type: integer, description: "Badge: reservations confirmed since this user last looked" }
+        seen_at: { type: [string, "null"], format: date-time }
+        poll_seconds: { type: integer, description: "The panel re-fetches this view every 10 seconds" }
+    CityRestaurant:
+      type: object
+      required: [id, slug, name, cuisines, cost_for_two_paise, veg_only, photos, reservation_mode, deposit_per_cover_paise, venue_name, venue_address, next_offer]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        cuisines: { type: array, items: { type: string } }
+        cost_for_two_paise: { type: integer, format: int64 }
+        veg_only: { type: boolean }
+        photos: { type: array, items: { type: string } }
+        reservation_mode: { $ref: "#/components/schemas/ReservationMode" }
+        deposit_per_cover_paise: { type: integer, format: int64 }
+        venue_name: { type: string }
+        venue_address: { type: string }
+        next_offer: { type: string, description: "Offer on the next bookable slot, or empty" }
+    OpeningDay:
+      type: object
+      required: [weekday, day, periods, text]
+      properties:
+        weekday: { type: integer }
+        day: { type: string }
+        periods: { type: array, items: { $ref: "#/components/schemas/OpeningPeriod" } }
+        text: { type: string, examples: ["12:00-15:30, 19:00-23:30", "closed"] }
+    PublicRestaurant:
+      type: object
+      required: [id, slug, name, description, cuisines, photos, cost_for_two_paise, veg_only, amenities, opening_hours, reservation_mode, deposit_per_cover_paise,
+                 deposit_gst_rate_bps, convenience_fee_paise, cancellation_policy, free_cancel_minutes, max_party_size, booking_lead_min, dining_duration_min,
+                 venue_id, venue_name, venue_address, map_url, city_slug, city_name]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        description: { type: string }
+        cuisines: { type: array, items: { type: string } }
+        photos: { type: array, items: { type: string } }
+        cost_for_two_paise: { type: integer, format: int64 }
+        veg_only: { type: boolean }
+        amenities: { type: array, items: { type: string } }
+        opening_hours: { type: array, items: { $ref: "#/components/schemas/OpeningDay" } }
+        reservation_mode: { $ref: "#/components/schemas/ReservationMode" }
+        deposit_per_cover_paise: { type: integer, format: int64 }
+        deposit_gst_rate_bps: { type: integer }
+        convenience_fee_paise: { type: integer, format: int64, description: "Once per deposit reservation; none on free" }
+        cancellation_policy: { $ref: "#/components/schemas/CancellationPolicy" }
+        free_cancel_minutes: { type: integer, description: "Free reservations can be cancelled until this many minutes before" }
+        max_party_size: { type: integer }
+        booking_lead_min: { type: integer }
+        dining_duration_min: { type: integer }
+        venue_id: { type: string, format: uuid }
+        venue_name: { type: string }
+        venue_address: { type: string }
+        map_url: { type: string }
+        city_slug: { type: string }
+        city_name: { type: string }
+    PublicSlot:
+      type: object
+      required: [id, starts_at, ends_at, offer_text, available]
+      properties:
+        id: { type: string, format: uuid }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        offer_text: { type: [string, "null"] }
+        available: { type: boolean, description: "Room for the party" }
+    DepositQuote:
+      type: object
+      required: [amount_paise, split, fee_paise]
+      properties:
+        amount_paise: { type: integer, format: int64, description: "Deposit for the party (GST-inclusive)" }
+        split: { type: object, additionalProperties: true, description: "Price / taxable / GST split of the deposit" }
+        fee_paise: { type: integer, format: int64, description: "Convenience fee before GST, once per reservation" }
+    PublicSlots:
+      type: object
+      required: [date, party, reservation_mode, deposit, slots]
+      properties:
+        date: { type: string, format: date }
+        party: { type: integer }
+        reservation_mode: { $ref: "#/components/schemas/ReservationMode" }
+        deposit: { oneOf: [{ $ref: "#/components/schemas/DepositQuote" }, { type: "null" }] }
+        slots: { type: array, items: { $ref: "#/components/schemas/PublicSlot" } }
+    SearchMovie:
+      type: object
+      required: [id, slug, title, poster_url, certificate, genres, languages, exact]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        title: { type: string }
+        poster_url: { type: [string, "null"] }
+        certificate: { type: string }
+        genres: { type: array, items: { type: string } }
+        languages: { type: array, items: { type: string } }
+        exact: { type: boolean }
+    SearchEvent:
+      type: object
+      required: [id, slug, title, category, poster_url, next_session_at, exact]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        title: { type: string }
+        category: { type: string }
+        poster_url: { type: [string, "null"] }
+        next_session_at: { type: [string, "null"], format: date-time }
+        exact: { type: boolean }
+    SearchRestaurant:
+      type: object
+      required: [id, slug, title, cuisines, cost_for_two_paise, veg_only, photos, venue_name, exact]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        title: { type: string }
+        cuisines: { type: array, items: { type: string } }
+        cost_for_two_paise: { type: integer, format: int64 }
+        veg_only: { type: boolean }
+        photos: { type: array, items: { type: string } }
+        venue_name: { type: string }
+        exact: { type: boolean }
+    SearchResults:
+      type: object
+      required: [query, city, movies, events, restaurants, total]
+      properties:
+        query: { type: string, description: "The normalised query" }
+        city: { type: string }
+        movies: { type: array, items: { $ref: "#/components/schemas/SearchMovie" } }
+        events: { type: array, items: { $ref: "#/components/schemas/SearchEvent" } }
+        restaurants: { type: array, items: { $ref: "#/components/schemas/SearchRestaurant" } }
+        total: { type: integer }
+    RestaurantReviewItem:
+      type: object
+      required: [kind, ref_id, restaurant_id, name, partner_name, partner_id, submitted_at]
+      properties:
+        kind: { type: string, enum: [restaurant, revision] }
+        ref_id: { type: string, format: uuid, description: "Restaurant id or revision id" }
+        restaurant_id: { type: string, format: uuid }
+        name: { type: string }
+        partner_name: { type: string }
+        partner_id: { type: string, format: uuid }
+        submitted_at: { type: string, format: date-time }
+paths:
+  /healthz:
+    get:
+      summary: Liveness
+      responses: { "200": { description: OK } }
+  /readyz:
+    get:
+      summary: Readiness (DB + Redis)
+      responses: { "200": { description: Ready }, "503": { $ref: "#/components/responses/Error" } }
+
+  /api/v1/auth/otp/send:
+    post:
+      summary: Send login OTP (rate-limited per IP and per phone)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone: { type: string, description: "Indian mobile, any common format" }
+      responses:
+        "200":
+          description: Sent
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [phone, expires_in_seconds, resend_after_seconds]
+                properties:
+                  phone: { type: string }
+                  expires_in_seconds: { type: integer }
+                  resend_after_seconds: { type: integer }
+        "400": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /api/v1/auth/otp/verify:
+    post:
+      summary: Verify OTP and log in (max 5 attempts, then lockout)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, code]
+              properties:
+                phone: { type: string }
+                code: { type: string, pattern: "^[0-9]{6}$" }
+      responses:
+        "200":
+          description: Logged in
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session, user, is_new_user]
+                properties:
+                  session: { $ref: "#/components/schemas/Session" }
+                  user: { $ref: "#/components/schemas/User" }
+                  is_new_user: { type: boolean }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /api/v1/auth/refresh:
+    post:
+      summary: Rotate refresh token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200":
+          description: New session
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session]
+                properties:
+                  session: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/auth/logout:
+    post:
+      summary: Revoke this session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "204": { description: Logged out }
+
+  /api/v1/cities:
+    get:
+      summary: Active cities
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cities]
+                properties:
+                  cities: { type: array, items: { $ref: "#/components/schemas/City" } }
+
+  /api/v1/me:
+    get:
+      security: [{ bearer: [] }]
+      summary: Current user
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Error" }
+    patch:
+      security: [{ bearer: [] }]
+      summary: Update profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 80 }
+                email: { type: string }
+                home_city_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/Error" }
+  /api/v1/me/devices:
+    post:
+      security: [{ bearer: [] }]
+      summary: Register Expo push token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [platform, expo_push_token]
+              properties:
+                platform: { type: string, enum: [android, ios, web] }
+                expo_push_token: { type: string }
+                app_version: { type: string }
+      responses:
+        "200": { description: Registered }
+        "400": { $ref: "#/components/responses/Error" }
+    delete:
+      security: [{ bearer: [] }]
+      summary: Unregister this device's push token (call on logout)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expo_push_token]
+              properties:
+                expo_push_token: { type: string }
+      responses:
+        "204": { description: Removed (or wasn't registered) }
+
+  /api/v1/partners:
+    post:
+      security: [{ bearer: [] }]
+      summary: Register a business (caller becomes partner_owner; status pending)
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [legal_name, display_name, business_type]
+              properties:
+                legal_name: { type: string, minLength: 2, maxLength: 200 }
+                display_name: { type: string, minLength: 2, maxLength: 120 }
+                business_type: { $ref: "#/components/schemas/BusinessType" }
+                contact_email: { type: string }
+                contact_phone: { type: string }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [partner]
+                properties:
+                  partner: { $ref: "#/components/schemas/PartnerSummary" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/memberships:
+    get:
+      security: [{ bearer: [] }]
+      summary: Partners the caller belongs to
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [memberships]
+                properties:
+                  memberships: { type: array, items: { $ref: "#/components/schemas/Membership" } }
+  /api/v1/partner/{partnerId}:
+    get:
+      security: [{ bearer: [] }]
+      summary: Partner details (members only; non-members get 404)
+      parameters: [{ $ref: "#/components/parameters/PartnerId" }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [partner, my_role]
+                properties:
+                  partner: { $ref: "#/components/schemas/Partner" }
+                  my_role: { $ref: "#/components/schemas/PartnerRole" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/admin/partners:
+    get:
+      security: [{ bearer: [] }]
+      summary: List partners (admin)
+      parameters:
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/PartnerStatus" } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [partners, limit, offset]
+                properties:
+                  partners: { type: array, items: { $ref: "#/components/schemas/PartnerSummary" } }
+                  limit: { type: integer }
+                  offset: { type: integer }
+        "403": { $ref: "#/components/responses/Error" }
+
+  # ---------------- Phase 1: catalogue ----------------
+  /api/v1/cities/{slug}/movies:
+    get:
+      summary: Now showing and coming soon in a city
+      parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [city, now_showing, coming_soon]
+                properties:
+                  city: { $ref: "#/components/schemas/City" }
+                  now_showing: { type: array, items: { $ref: "#/components/schemas/Movie" } }
+                  coming_soon: { type: array, items: { $ref: "#/components/schemas/Movie" } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/movies:
+    get:
+      summary: Active movie catalogue
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [movies]
+                properties:
+                  movies: { type: array, items: { $ref: "#/components/schemas/Movie" } }
+  /api/v1/movies/{slug}:
+    get:
+      summary: Movie details
+      parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [movie]
+                properties:
+                  movie: { $ref: "#/components/schemas/Movie" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/movies/{slug}/shows:
+    get:
+      summary: Showtimes for a movie in a city on one IST date (first available date if omitted)
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+        - { name: city, in: query, required: true, schema: { type: string } }
+        - { name: date, in: query, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [movie, city, dates, date, venues]
+                properties:
+                  movie: { $ref: "#/components/schemas/Movie" }
+                  city: { $ref: "#/components/schemas/City" }
+                  dates: { type: array, items: { type: string, format: date } }
+                  date: { type: string }
+                  venues: { type: array, items: { $ref: "#/components/schemas/VenueShows" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/shows/{showId}:
+    get:
+      summary: Show details and prices
+      parameters: [{ name: showId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [show, prices, categories]
+                properties:
+                  show: { $ref: "#/components/schemas/ShowDetail" }
+                  prices: { type: array, items: { $ref: "#/components/schemas/Price" } }
+                  categories: { type: array, items: { $ref: "#/components/schemas/LayoutCategory" } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/shows/{showId}/seats:
+    get:
+      summary: Seat map with live status
+      parameters: [{ name: showId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [seats, categories]
+                properties:
+                  seats: { type: array, items: { $ref: "#/components/schemas/MapSeat" } }
+                  categories: { type: array, items: { $ref: "#/components/schemas/LayoutCategory" } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/shows/{showId}/seats/stream:
+    get:
+      summary: Live seat updates (Server-Sent Events)
+      description: |
+        `event: seat` messages whose data is exactly `{"seat_id": "...", "status": "available|held|booked"}`.
+        Nothing else (no hold, booking or user ids) is ever sent. Concurrent streams are capped per
+        client IP (SSE_MAX_PER_IP, default 6) → 429. Streams close after SSE_MAX_DURATION with
+        `event: reconnect`; refetch the seat map after any reconnect.
+      parameters: [{ name: showId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: "text/event-stream", content: { text/event-stream: { schema: { type: string } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  # ---------------- Phase 1: booking ----------------
+  /api/v1/shows/{showId}/holds:
+    post:
+      security: [{ bearer: [] }]
+      summary: Hold seats (HOLD_TTL, default 10 min) and create the payment order
+      parameters:
+        - { name: showId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [seat_ids]
+              properties:
+                seat_ids: { type: array, minItems: 1, maxItems: 10, items: { type: string, format: uuid } }
+      responses:
+        "201":
+          description: Held
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [booking, checkout]
+                properties:
+                  booking: { $ref: "#/components/schemas/Booking" }
+                  checkout: { $ref: "#/components/schemas/Checkout" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+  /api/v1/bookings:
+    get:
+      security: [{ bearer: [] }]
+      summary: My bookings
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bookings]
+                properties:
+                  bookings: { type: array, items: { $ref: "#/components/schemas/BookingSummary" } }
+  /api/v1/bookings/{bookingId}:
+    get:
+      security: [{ bearer: [] }]
+      summary: One of my bookings (others' → 404)
+      parameters: [{ name: bookingId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [booking]
+                properties:
+                  booking: { $ref: "#/components/schemas/Booking" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/bookings/{bookingId}/release:
+    post:
+      security: [{ bearer: [] }]
+      summary: Give up a pending hold
+      parameters: [{ name: bookingId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "204": { description: Released }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/bookings/{bookingId}/verify:
+    post:
+      security: [{ bearer: [] }]
+      summary: Confirm with the Checkout success handler's fields (signature checked against our order id)
+      parameters: [{ name: bookingId, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [razorpay_payment_id, razorpay_signature]
+              properties:
+                razorpay_payment_id: { type: string }
+                razorpay_order_id: { type: string, description: "Ignored; the server uses its own order id" }
+                razorpay_signature: { type: string }
+      responses:
+        "200":
+          description: Booking (confirmed, or cancelled + refunded if the seats were lost)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [booking]
+                properties:
+                  booking: { $ref: "#/components/schemas/Booking" }
+        "202": { $ref: "#/components/responses/Error" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+  /api/v1/bookings/{bookingId}/cancel:
+    post:
+      security: [{ bearer: [] }]
+      summary: Cancel (until CANCEL_CUTOFF before the show). Refunds the tickets; the fee isn't refunded.
+      parameters:
+        - { name: bookingId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "200":
+          description: Cancelled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [booking]
+                properties:
+                  booking: { $ref: "#/components/schemas/Booking" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  # ---------------- Phase 1: payments ----------------
+  /api/v1/webhooks/razorpay:
+    post:
+      summary: Razorpay webhook (payment.captured, order.paid, payment.failed, refund.processed, refund.failed)
+      description: Verified with X-Razorpay-Signature (HMAC-SHA256 of the raw body); deduplicated by X-Razorpay-Event-Id.
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: Processed or duplicate }
+        "400": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/v1/dev/razorpay/simulate:
+    post:
+      security: [{ bearer: [] }]
+      summary: "DEV ONLY (DEV_WEBHOOK_SIM=true, PAYMENT_PROVIDER=fake): sign and deliver a Razorpay webhook for your booking"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [booking_id, event]
+              properties:
+                booking_id: { type: string, format: uuid }
+                event: { type: string, enum: [payment.captured, payment.failed, refund.processed, refund.failed] }
+      responses:
+        "200":
+          description: Delivered
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [event, webhook_status]
+                properties:
+                  event: { type: string }
+                  webhook_status: { type: integer }
+                  checkout:
+                    type: object
+                    required: [razorpay_payment_id, razorpay_order_id, razorpay_signature]
+                    properties:
+                      razorpay_payment_id: { type: string }
+                      razorpay_order_id: { type: string }
+                      razorpay_signature: { type: string }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  # ---------------- Phase 1: partner ----------------
+  /api/v1/partner/{partnerId}/venues:
+    parameters: [{ $ref: "#/components/parameters/PartnerId" }]
+    get:
+      security: [{ bearer: [] }]
+      summary: Venues (owner/manager)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [venues]
+                properties:
+                  venues: { type: array, items: { $ref: "#/components/schemas/Venue" } }
+    post:
+      security: [{ bearer: [] }]
+      summary: Add a venue (approved partners only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [city_id, name]
+              properties:
+                city_id: { type: string, format: uuid }
+                name: { type: string, minLength: 2, maxLength: 120 }
+                address: { type: string, maxLength: 300 }
+                venue_type: { type: string, enum: [cinema, event_venue, restaurant, other], default: cinema }
+                capacity: { type: integer, minimum: 1 }
+                lat: { type: number }
+                lng: { type: number }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [venue]
+                properties:
+                  venue: { $ref: "#/components/schemas/Venue" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/venues/{venueId}/screens:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: venueId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      security: [{ bearer: [] }]
+      summary: Add a screen with its seat layout (rows front to back)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, rows]
+              properties:
+                name: { type: string, maxLength: 60 }
+                rows: { type: array, minItems: 1, maxItems: 30, items: { $ref: "#/components/schemas/RowSpec" } }
+                categories:
+                  type: array
+                  maxItems: 8
+                  items: { $ref: "#/components/schemas/LayoutCategory" }
+                  description: "The layout's seat categories; default classic, premium, recliner. Every row must use one."
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [screen]
+                properties:
+                  screen: { $ref: "#/components/schemas/Screen" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/screens:
+    parameters: [{ $ref: "#/components/parameters/PartnerId" }]
+    get:
+      security: [{ bearer: [] }]
+      summary: All screens
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [screens]
+                properties:
+                  screens: { type: array, items: { $ref: "#/components/schemas/Screen" } }
+  /api/v1/partner/{partnerId}/screens/{screenId}:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: screenId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      security: [{ bearer: [] }]
+      summary: Screen with its seat layout
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [screen, seats, categories]
+                properties:
+                  screen: { $ref: "#/components/schemas/Screen" }
+                  seats: { type: array, items: { $ref: "#/components/schemas/ScreenSeat" } }
+                  categories: { type: array, items: { $ref: "#/components/schemas/LayoutCategory" } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/shows:
+    parameters: [{ $ref: "#/components/parameters/PartnerId" }]
+    get:
+      security: [{ bearer: [] }]
+      summary: Shows from a date (default yesterday)
+      parameters: [{ name: from, in: query, schema: { type: string, format: date } }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [shows]
+                properties:
+                  shows: { type: array, items: { $ref: "#/components/schemas/PartnerShow" } }
+    post:
+      security: [{ bearer: [] }]
+      summary: Schedule a show (no overlap on the screen, including SHOW_CLEANUP_GAP)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [screen_id, movie_id, starts_at, language, format, prices]
+              properties:
+                screen_id: { type: string, format: uuid }
+                movie_id: { type: string, format: uuid }
+                starts_at: { type: string, format: date-time }
+                language: { type: string }
+                format: { type: string, enum: ["2D", "3D", "IMAX 2D", "IMAX 3D", "4DX"] }
+                prices:
+                  type: object
+                  description: "GST-inclusive paise per seat category; every category on the screen needs a price"
+                  additionalProperties: { type: integer, format: int64 }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [show]
+                properties:
+                  show: { $ref: "#/components/schemas/Show" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/shows/{showId}/cancel:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: showId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      security: [{ bearer: [] }]
+      summary: Cancel an upcoming show; every customer is refunded in full (fee included)
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 3, maxLength: 300 }
+      responses:
+        "200":
+          description: Cancelled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, message]
+                properties:
+                  status: { type: string }
+                  message: { type: string }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/shows/{showId}/bookings:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: showId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      security: [{ bearer: [] }]
+      summary: Bookings for a show
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [show, bookings]
+                properties:
+                  show: { $ref: "#/components/schemas/Show" }
+                  bookings: { type: array, items: { $ref: "#/components/schemas/PartnerBooking" } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/checkin:
+    parameters: [{ $ref: "#/components/parameters/PartnerId" }]
+    post:
+      security: [{ bearer: [] }]
+      summary: Scan a ticket QR or typed booking code at the gate (any partner role)
+      description: |
+        A QR is one seat's ticket. Its Ed25519 signature is verified first; then the ticket is looked up,
+        joined to its booking/show/venue, and admitted with one atomic UPDATE ... WHERE ticket_status = 'valid'.
+        A typed booking code takes two calls: without `ticket_ids` it answers `confirm` with the seats still
+        valid ("Admit 3 · A1, A2, A3") and admits nothing; the gate shows them, and when staff tap Confirm it
+        sends them back as `ticket_ids`, which admits exactly those seats that are still valid (a seat scanned
+        in between is skipped). Every processed scan returns 200 with a `result`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, description: "Scanned seat QR token (base64url) or a typed booking code" }
+                venue_id: { type: string, format: uuid, description: "This gate's venue; tickets for other venues → wrong_venue" }
+                ticket_ids:
+                  type: array
+                  maxItems: 20
+                  items: { type: string, format: uuid }
+                  description: "Typed codes only: the tickets from the confirm response, sent when staff tap Confirm"
+      responses:
+        "200":
+          description: Scan result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result, message, booking]
+                properties:
+                  result: { $ref: "#/components/schemas/ScanResult" }
+                  message: { type: string, examples: ["Admit 1 · Seat A1", "Admit 3 · A1, A2, A3", "Seat A1 already used at 7:42 PM"] }
+                  tickets:
+                    type: array
+                    description: "Only with result confirm: the seats a Confirm would admit"
+                    items:
+                      type: object
+                      required: [ticket_id, seat_label]
+                      properties:
+                        ticket_id: { type: string, format: uuid }
+                        seat_label: { type: string }
+                  booking:
+                    oneOf:
+                      - { $ref: "#/components/schemas/CheckinBooking" }
+                      - { type: "null" }
+        "400": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/settlements:
+    parameters: [{ $ref: "#/components/parameters/PartnerId" }]
+    get:
+      security: [{ bearer: [] }]
+      summary: Per-show settlements
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [settlements]
+                properties:
+                  settlements: { type: array, items: { $ref: "#/components/schemas/Settlement" } }
+
+  # ---------------- Phase 1: admin ----------------
+  /api/v1/admin/partners/{id}/status:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      security: [{ bearer: [] }]
+      summary: Approve, reject or suspend a partner (reason required unless approving)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [approved, rejected, suspended] }
+                reason: { type: string, maxLength: 300 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [partner]
+                properties:
+                  partner:
+                    type: object
+                    required: [id, status]
+                    properties:
+                      id: { type: string, format: uuid }
+                      status: { $ref: "#/components/schemas/PartnerStatus" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/partners/{id}/terms:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    put:
+      security: [{ bearer: [] }]
+      summary: Set a partner's commission and/or per-ticket convenience fee (applies to new bookings)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                commission_bps: { type: integer, minimum: 0, maximum: 3000, description: "500 = 5% (default for new partners)" }
+                convenience_fee_paise: { type: integer, format: int64, minimum: 0, maximum: 20000 }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [partner]
+                properties:
+                  partner:
+                    type: object
+                    required: [id, commission_bps, convenience_fee_paise]
+                    properties:
+                      id: { type: string, format: uuid }
+                      commission_bps: { type: integer }
+                      convenience_fee_paise: { type: integer, format: int64 }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/partners/{id}/payout:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    put:
+      security: [{ bearer: [] }]
+      summary: Set the partner's Razorpay Route linked account (acc_...), or null to clear
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                razorpay_account_id: { type: [string, "null"] }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/movies:
+    get:
+      security: [{ bearer: [] }]
+      summary: All movies
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [movies]
+                properties:
+                  movies: { type: array, items: { $ref: "#/components/schemas/Movie" } }
+    post:
+      security: [{ bearer: [] }]
+      summary: Add a movie
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slug, title, duration_min, certificate, languages, release_date]
+              properties:
+                slug: { type: string }
+                title: { type: string }
+                synopsis: { type: string }
+                duration_min: { type: integer }
+                certificate: { type: string, enum: [U, UA, UA7+, UA13+, UA16+, A, S] }
+                languages: { type: array, items: { type: string } }
+                genres: { type: array, items: { type: string } }
+                release_date: { type: string, format: date }
+                poster_url: { type: string, description: "https only; omit for a placeholder" }
+                banner_url: { type: string }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [movie]
+                properties:
+                  movie: { $ref: "#/components/schemas/Movie" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/movies/{movieId}/status:
+    parameters: [{ name: movieId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      security: [{ bearer: [] }]
+      summary: Activate or archive a movie
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [active, archived] }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [movie]
+                properties:
+                  movie: { $ref: "#/components/schemas/Movie" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/bookings:
+    get:
+      security: [{ bearer: [] }]
+      summary: Look up a booking by code
+      parameters: [{ name: code, in: query, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [booking, refunds]
+                properties:
+                  booking:
+                    type: object
+                    required: [id, code, status, seat_count, total_paise, ticket_amount_paise, fee_paise, fee_gst_paise, user_phone, movie_title, starts_at, venue_name, created_at]
+                    properties:
+                      id: { type: string, format: uuid }
+                      code: { type: string }
+                      status: { $ref: "#/components/schemas/BookingStatus" }
+                      seat_count: { type: integer }
+                      total_paise: { type: integer, format: int64 }
+                      ticket_amount_paise: { type: integer, format: int64 }
+                      fee_paise: { type: integer, format: int64 }
+                      fee_gst_paise: { type: integer, format: int64 }
+                      cancel_reason: { type: [string, "null"] }
+                      checked_in_at: { type: [string, "null"], format: date-time }
+                      user_phone: { type: string }
+                      movie_title: { type: string }
+                      starts_at: { type: string, format: date-time }
+                      venue_name: { type: string }
+                      created_at: { type: string, format: date-time }
+                  refunds: { type: array, items: { $ref: "#/components/schemas/Refund" } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/settlements:
+    get:
+      security: [{ bearer: [] }]
+      summary: Latest settlements across partners
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [settlements]
+                properties:
+                  settlements: { type: array, items: { $ref: "#/components/schemas/Settlement" } }
+
+  # ---------------- Phase 2: events (public) ----------------
+  /api/v1/event-categories:
+    get:
+      summary: Active event categories (chips)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [categories], properties: { categories: { type: array, items: { $ref: "#/components/schemas/EventCategory" } } } } } } }
+  /api/v1/gst-rates:
+    get:
+      summary: Active GST rates partners can pick for ticket types
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [gst_rates], properties: { gst_rates: { type: array, items: { $ref: "#/components/schemas/GSTRate" } } } } } } }
+  /api/v1/cities/{slug}/events:
+    get:
+      summary: Published events with a bookable session in the city
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: when, in: query, schema: { type: string, enum: [all, today, weekend, date] }, description: "IST; default all (next 60 days)" }
+        - { name: date, in: query, schema: { type: string, format: date }, description: "With when=date" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [city, events, categories], properties: { city: { $ref: "#/components/schemas/City" }, events: { type: array, items: { $ref: "#/components/schemas/CityEvent" } }, categories: { type: array, items: { $ref: "#/components/schemas/EventCategory" } } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/cities/{slug}/home:
+    get:
+      summary: Banners per vertical and featured events
+      parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [city, banners, featured_events]
+                properties:
+                  city: { $ref: "#/components/schemas/City" }
+                  banners: { type: object, additionalProperties: { type: array, items: { $ref: "#/components/schemas/Banner" } }, description: "Keyed by vertical" }
+                  featured_events: { type: array, items: { $ref: "#/components/schemas/FeaturedEvent" } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/events/{slug}:
+    get:
+      summary: A published event (approved content only) and its upcoming sessions
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+        - { name: city, in: query, schema: { type: string }, description: "Only sessions in this city" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [event, sessions], properties: { event: { $ref: "#/components/schemas/PublicEvent" }, sessions: { type: array, items: { $ref: "#/components/schemas/PublicSession" } } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/sessions/{sessionId}:
+    get:
+      summary: Session details and ticket types (remaining counts, GST split)
+      parameters: [{ name: sessionId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [session, ticket_types], properties: { session: { $ref: "#/components/schemas/SessionDetail" }, ticket_types: { type: array, items: { $ref: "#/components/schemas/PublicTicketType" } } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/sessions/{sessionId}/seats:
+    get:
+      summary: Seated session seat map with the layout's categories
+      parameters: [{ name: sessionId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [seats, categories], properties: { seats: { type: array, items: { $ref: "#/components/schemas/MapSeat" } }, categories: { type: array, items: { $ref: "#/components/schemas/LayoutCategory" } } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/sessions/{sessionId}/seats/stream:
+    get:
+      summary: Live seat updates for a seated session (same contract as the show stream)
+      parameters: [{ name: sessionId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: "text/event-stream", content: { text/event-stream: { schema: { type: string } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /api/v1/sessions/{sessionId}/holds:
+    post:
+      security: [{ bearer: [] }]
+      summary: Hold event tickets (10 min) and create the payment order
+      description: |
+        Seated sessions send seat_ids; GA sessions send items. GA quantities are reserved atomically
+        (never oversold). A failed payment keeps the reservation until the hold expires or the
+        customer closes the payment window (POST /bookings/{id}/release).
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                seat_ids: { type: array, maxItems: 10, items: { type: string, format: uuid } }
+                items:
+                  type: array
+                  maxItems: 10
+                  items:
+                    type: object
+                    required: [ticket_type_id, quantity]
+                    properties:
+                      ticket_type_id: { type: string, format: uuid }
+                      quantity: { type: integer, minimum: 1, maximum: 10 }
+      responses:
+        "201": { description: Held, content: { application/json: { schema: { type: object, required: [booking, checkout], properties: { booking: { $ref: "#/components/schemas/Booking" }, checkout: { $ref: "#/components/schemas/Checkout" } } } } } }
+        "400": { description: "per_order_max, ticket_type_invalid, seats_required, tickets_required", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: "sold_out (details.remaining), sale_not_started, sale_ended, session_not_bookable, seats taken", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  # ---------------- Phase 2: partner KYC & bank (owner only) ----------------
+  /api/v1/partner/{partnerId}/kyc:
+    parameters: [{ $ref: "#/components/parameters/PartnerId" }]
+    get:
+      security: [{ bearer: [] }]
+      summary: KYC, bank accounts (last 4 only) and payout status (owner only)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/KYCBundle" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      security: [{ bearer: [] }]
+      summary: Submit or update KYC (owner only). PAN is encrypted; send an empty pan to keep the one on file.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [legal_name, legal_address]
+              properties:
+                legal_name: { type: string, minLength: 2, maxLength: 200 }
+                pan: { type: string, description: "ABCDE1234F" }
+                gstin: { type: string, description: "Optional; format, state code, checksum and PAN match are checked" }
+                legal_address: { type: string, minLength: 10, maxLength: 500 }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/KYCBundle" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/bank-accounts:
+    parameters: [{ $ref: "#/components/parameters/PartnerId" }]
+    post:
+      security: [{ bearer: [] }]
+      summary: Add a bank account (owner only). Puts payouts on hold until an admin re-verifies; the owner is notified by SMS and email.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [holder_name, account_number, ifsc]
+              properties:
+                holder_name: { type: string }
+                account_number: { type: string, pattern: "^[0-9]{9,18}$" }
+                ifsc: { type: string, pattern: "^[A-Z]{4}0[A-Z0-9]{6}$" }
+                make_primary: { type: boolean, default: true }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/KYCBundle" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/bank-accounts/{accountId}:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: accountId, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      security: [{ bearer: [] }]
+      summary: Edit a bank account (owner only; empty account_number keeps it). Puts payouts on hold.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [holder_name, ifsc]
+              properties:
+                holder_name: { type: string }
+                account_number: { type: string }
+                ifsc: { type: string }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/KYCBundle" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/bank-accounts/{accountId}/primary:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: accountId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      security: [{ bearer: [] }]
+      summary: Make this the payout account (owner only). Puts payouts on hold.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/KYCBundle" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  # ---------------- Phase 2: partner events ----------------
+  /api/v1/partner/{partnerId}/screens/{screenId}/categories:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: screenId, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      security: [{ bearer: [] }]
+      summary: Replace the layout's seat categories (rename, add, remove unused; max 8)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [categories], properties: { categories: { type: array, minItems: 1, maxItems: 8, items: { $ref: "#/components/schemas/LayoutCategory" } } } } } }
+      responses:
+        "200": { description: "The screen, as GET returns it", content: { application/json: { schema: { type: object, required: [screen, seats, categories], properties: { screen: { $ref: "#/components/schemas/Screen" }, seats: { type: array, items: { $ref: "#/components/schemas/ScreenSeat" } }, categories: { type: array, items: { $ref: "#/components/schemas/LayoutCategory" } } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { description: "category_in_use", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/partner/{partnerId}/events:
+    parameters: [{ $ref: "#/components/parameters/PartnerId" }]
+    get:
+      security: [{ bearer: [] }]
+      summary: The partner's events
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [events], properties: { events: { type: array, items: { $ref: "#/components/schemas/PartnerEventRow" } } } } } } }
+    post:
+      security: [{ bearer: [] }]
+      summary: Create a draft event
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/EventContent" } } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { type: object, required: [event], properties: { event: { $ref: "#/components/schemas/PartnerEvent" } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/events/{eventId}:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: eventId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      security: [{ bearer: [] }]
+      summary: Event, its latest revision and sessions
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PartnerEventDetail" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      security: [{ bearer: [] }]
+      summary: Edit content. Published events → 202 with a pending revision; the public page keeps the approved text until an admin approves.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/EventContent" } } } }
+      responses:
+        "200": { description: Edited in place (not yet live), content: { application/json: { schema: { $ref: "#/components/schemas/PartnerEventDetail" } } } }
+        "202": { description: Stored as a pending revision, content: { application/json: { schema: { $ref: "#/components/schemas/PartnerEventDetail" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/events/{eventId}/submit:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: eventId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      security: [{ bearer: [] }]
+      summary: Submit for review (KYC must be approved; at least one session with an active ticket type)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PartnerEventDetail" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { description: "kyc_required, partner_not_approved", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/events/{eventId}/sessions:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: eventId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      security: [{ bearer: [] }]
+      summary: Add a session (live immediately on a published event; KYC required then)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [venue_id, seating_mode, starts_at]
+              properties:
+                venue_id: { type: string, format: uuid }
+                seating_mode: { type: string, enum: [ga, seated] }
+                screen_id: { type: string, format: uuid, description: "Seated: the venue's seat layout" }
+                starts_at: { type: string, format: date-time }
+                ends_at: { type: string, format: date-time, description: "Default start + event duration" }
+                cancellation_policy: { $ref: "#/components/schemas/CancellationPolicy" }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { type: object, required: [session], properties: { session: { $ref: "#/components/schemas/PartnerSession" } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/sessions/{sessionId}:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: sessionId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      security: [{ bearer: [] }]
+      summary: Session with ticket types and sales
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [session, ticket_types, categories], properties: { session: { $ref: "#/components/schemas/PartnerSession" }, ticket_types: { type: array, items: { $ref: "#/components/schemas/TicketType" } }, categories: { type: array, items: { $ref: "#/components/schemas/LayoutCategory" } } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/sessions/{sessionId}/cancel:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: sessionId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { $ref: "#/components/parameters/IdempotencyKey" }
+    post:
+      security: [{ bearer: [] }]
+      summary: Cancel a session; every customer is refunded in full (fee included)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 3, maxLength: 300 } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { status: { type: string }, message: { type: string } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/sessions/{sessionId}/ticket-types:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: sessionId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      security: [{ bearer: [] }]
+      summary: Add a ticket type (live immediately on a published event)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/TicketTypeInput" } } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { type: object, required: [ticket_type], properties: { ticket_type: { $ref: "#/components/schemas/TicketType" } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/sessions/{sessionId}/attendees.csv:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: sessionId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      security: [{ bearer: [] }]
+      summary: Attendee list (name and phone masked except the last 4)
+      responses:
+        "200": { description: CSV, content: { text/csv: { schema: { type: string } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/ticket-types/{ticketTypeId}:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: ticketTypeId, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      security: [{ bearer: [] }]
+      summary: Edit a ticket type. Price and GST changes apply to new holds only; quota can't go below sold + held.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/TicketTypeInput" } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [ticket_type], properties: { ticket_type: { $ref: "#/components/schemas/TicketType" } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/checkin/stats:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: venue_id, in: query, required: true, schema: { type: string, format: uuid } }
+    get:
+      security: [{ bearer: [] }]
+      summary: Admitted / total for today's shows and sessions at a venue (IST)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [sessions], properties: { sessions: { type: array, items: { $ref: "#/components/schemas/AdmissionCount" } } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+
+  # ---------------- Phase 2: admin ----------------
+  /api/v1/admin/partners/{id}/kyc:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      security: [{ bearer: [] }]
+      summary: KYC status, last 4 values and bank accounts
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/KYCBundle" } } } }
+    post:
+      security: [{ bearer: [] }]
+      summary: Approve or reject KYC (reason required to reject; shown to the partner)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [action], properties: { action: { type: string, enum: [approve, reject] }, reason: { type: string, maxLength: 300 } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/KYCBundle" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/partners/{id}/bank/verify:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      security: [{ bearer: [] }]
+      summary: Re-verify bank details; payouts resume and skipped settlements / Route releases are queued
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/KYCBundle" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/events/review-queue:
+    get:
+      security: [{ bearer: [] }]
+      summary: Events and revisions waiting for review, oldest first
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [queue], properties: { queue: { type: array, items: { $ref: "#/components/schemas/ReviewQueueItem" } } } } } } }
+  /api/v1/admin/events:
+    get:
+      security: [{ bearer: [] }]
+      summary: All events
+      parameters: [{ name: status, in: query, schema: { $ref: "#/components/schemas/EventStatus" } }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [events], properties: { events: { type: array, items: { type: object, additionalProperties: true } } } } } } }
+  /api/v1/admin/events/{eventId}:
+    parameters: [{ name: eventId, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      security: [{ bearer: [] }]
+      summary: Event (approved content) with its latest revision, for a side-by-side diff
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [event, partner_name, latest_revision], properties: { event: { $ref: "#/components/schemas/PartnerEvent" }, partner_name: { type: string }, latest_revision: { oneOf: [{ $ref: "#/components/schemas/EventRevision" }, { type: "null" }] } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/events/{eventId}/review:
+    parameters: [{ name: eventId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      security: [{ bearer: [] }]
+      summary: Approve (publish) or reject a submitted event
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [action], properties: { action: { type: string, enum: [approve, reject] }, reason: { type: string, maxLength: 500 } } } } } }
+      responses:
+        "200": { description: OK }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/events/{eventId}/featured:
+    parameters: [{ name: eventId, in: path, required: true, schema: { type: string, format: uuid } }]
+    put:
+      security: [{ bearer: [] }]
+      summary: Feature on the home page (rank 1-100) or remove (null)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { rank: { type: [integer, "null"] } } } } } }
+      responses:
+        "200": { description: OK }
+  /api/v1/admin/revisions/{revisionId}/review:
+    parameters: [{ name: revisionId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      security: [{ bearer: [] }]
+      summary: Approve (goes live) or reject (old version stays live; reason shown to the partner) a pending revision
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [action], properties: { action: { type: string, enum: [approve, reject] }, reason: { type: string, maxLength: 500 } } } } } }
+      responses:
+        "200": { description: OK }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/event-categories:
+    get:
+      security: [{ bearer: [] }]
+      summary: All categories and GST rates
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [categories, gst_rates], properties: { categories: { type: array, items: { $ref: "#/components/schemas/EventCategory" } }, gst_rates: { type: array, items: { $ref: "#/components/schemas/GSTRate" } } } } } } }
+  /api/v1/admin/event-categories/{slug}:
+    parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
+    put:
+      security: [{ bearer: [] }]
+      summary: Create or update a category with its default GST rate
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string }, default_gst_rate_bps: { type: integer }, sort: { type: integer }, active: { type: boolean } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { category: { $ref: "#/components/schemas/EventCategory" } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/gst-rates:
+    post:
+      security: [{ bearer: [] }]
+      summary: Add a GST rate to the list
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [rate_bps, label], properties: { rate_bps: { type: integer }, label: { type: string } } } } } }
+      responses:
+        "201": { description: Created }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/gst-rates/{rateBps}:
+    parameters: [{ name: rateBps, in: path, required: true, schema: { type: integer } }]
+    put:
+      security: [{ bearer: [] }]
+      summary: Activate or deactivate a GST rate (existing ticket types keep theirs)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [active], properties: { active: { type: boolean } } } } } }
+      responses:
+        "200": { description: OK }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/banners:
+    get:
+      security: [{ bearer: [] }]
+      summary: All banners
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [banners], properties: { banners: { type: array, items: { $ref: "#/components/schemas/Banner" } } } } } } }
+    post:
+      security: [{ bearer: [] }]
+      summary: Add a banner for a vertical (optionally one city)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/BannerInput" } } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { type: object, properties: { banner: { $ref: "#/components/schemas/Banner" } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/banners/{bannerId}:
+    parameters: [{ name: bannerId, in: path, required: true, schema: { type: string, format: uuid } }]
+    put:
+      security: [{ bearer: [] }]
+      summary: Edit a banner
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/BannerInput" } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { banner: { $ref: "#/components/schemas/Banner" } } } } } }
+    delete:
+      security: [{ bearer: [] }]
+      summary: Delete a banner
+      responses:
+        "204": { description: Deleted }
+  # ---------- restaurants & search (2B) ----------
+  /api/v1/cuisines:
+    get:
+      summary: Active cuisines
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [cuisines], properties: { cuisines: { type: array, items: { $ref: "#/components/schemas/Cuisine" } } } } } } }
+  /api/v1/cities/{slug}/restaurants:
+    parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
+    get:
+      summary: Published restaurants in the city
+      parameters:
+        - { name: cuisine, in: query, schema: { type: string } }
+        - { name: veg, in: query, schema: { type: string, enum: ["1", "true"] } }
+        - { name: cost_max, in: query, schema: { type: integer, format: int64 }, description: "Cost for two, paise" }
+        - { name: tonight, in: query, schema: { type: string, enum: ["1", "true"] }, description: "A slot with room for the party today from 17:00 IST" }
+        - { name: party, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 2 } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [city, restaurants, cuisines], properties: { city: { $ref: "#/components/schemas/City" }, restaurants: { type: array, items: { $ref: "#/components/schemas/CityRestaurant" } }, cuisines: { type: array, items: { $ref: "#/components/schemas/Cuisine" } } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/restaurants/{slug}:
+    parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
+    get:
+      summary: A published restaurant (approved content only)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [restaurant], properties: { restaurant: { $ref: "#/components/schemas/PublicRestaurant" } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/restaurants/{slug}/slots:
+    parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
+    get:
+      summary: Bookable slots of a day (after the booking lead time)
+      parameters:
+        - { name: date, in: query, schema: { type: string, format: date }, description: "Default today (IST)" }
+        - { name: party, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 2 } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PublicSlots" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/restaurant-slots/{slotId}/reservations:
+    parameters:
+      - { name: slotId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { $ref: "#/components/parameters/IdempotencyKey" }
+    post:
+      security: [{ bearer: [] }]
+      summary: "Reserve a table. FREE: confirmed at once, checkout null (max 3 upcoming; blocked after 3 no-shows in 90 days). DEPOSIT: pending booking + checkout."
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [party_size], properties: { party_size: { type: integer, minimum: 1, maximum: 20 }, special_request: { type: string, maxLength: 200 } } } } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { type: object, required: [booking, checkout], properties: { booking: { $ref: "#/components/schemas/Booking" }, checkout: { oneOf: [{ $ref: "#/components/schemas/Checkout" }, { type: "null" }] } } } } } }
+        "400": { description: "party_size_invalid, party_too_large", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { description: "free_reservations_blocked", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: "slot_full (details.covers_left), slot_not_bookable, slot_too_soon, free_reservation_limit", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/search:
+    get:
+      summary: "Search movies, events and restaurants in a city (full text + trigram typos; exact title first). Approved content only."
+      parameters:
+        - { name: city, in: query, required: true, schema: { type: string } }
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 2, maxLength: 64 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 5 }, description: "Per group" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SearchResults" } } } }
+        "400": { description: "query_invalid, city_invalid", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/restaurants:
+    parameters: [{ $ref: "#/components/parameters/PartnerId" }]
+    get:
+      security: [{ bearer: [] }]
+      summary: The partner's restaurants (any role; gate staff open the day's reservations from here)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [restaurants], properties: { restaurants: { type: array, items: { $ref: "#/components/schemas/PartnerRestaurantRow" } } } } } } }
+    post:
+      security: [{ bearer: [] }]
+      summary: Create a draft restaurant on one of the partner's restaurant venues
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/RestaurantInput" } } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/PartnerRestaurantDetail" } } } }
+        "400": { description: "venue_invalid, hours_invalid, deposit_required, policy_invalid, gst_rate_invalid, cuisine_invalid", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: venue_taken, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/partner/{partnerId}/restaurants/{restaurantId}:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: restaurantId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      security: [{ bearer: [] }]
+      summary: Restaurant, latest revision, slot rules and upcoming overrides
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PartnerRestaurantDetail" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      security: [{ bearer: [] }]
+      summary: "Edit. Settings apply at once; on a published restaurant a content change (name, description, cuisines, photos) → 202 with a pending revision."
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/RestaurantInput" } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PartnerRestaurantDetail" } } } }
+        "202": { description: Stored as a pending revision, content: { application/json: { schema: { $ref: "#/components/schemas/PartnerRestaurantDetail" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { description: "rule_outside_hours: the new hours leave a slot rule outside them", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/partner/{partnerId}/restaurants/{restaurantId}/submit:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: restaurantId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      security: [{ bearer: [] }]
+      summary: Submit for admin review (KYC approved; at least one slot rule)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PartnerRestaurantDetail" } } } }
+        "400": { description: rules_required, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { description: "kyc_required, partner_not_approved", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/restaurants/{restaurantId}/slot-rules:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: restaurantId, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      security: [{ bearer: [] }]
+      summary: "Replace the weekly slot rules. Each must sit inside that weekday's opening hours. Slots with reservations are never removed (kept as retired)."
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [rules], properties: { rules: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/SlotRule" } } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PartnerRestaurantDetail" } } } }
+        "422": { description: "rule_outside_hours, e.g. Monday 18:00-23:30 is outside the opening hours for Monday (12:00-15:30, 19:00-23:30).", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/partner/{partnerId}/restaurants/{restaurantId}/overrides/{date}:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: restaurantId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: date, in: path, required: true, schema: { type: string, format: date } }
+    put:
+      security: [{ bearer: [] }]
+      summary: Close a day or set every slot's capacity that day (never adds slots outside the opening hours)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { closed: { type: boolean }, covers_per_slot: { type: [integer, "null"], minimum: 0, maximum: 500 }, note: { type: string, maxLength: 120 } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PartnerRestaurantDetail" } } } }
+        "400": { description: "date_invalid, override_invalid", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    delete:
+      security: [{ bearer: [] }]
+      summary: Remove an override
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PartnerRestaurantDetail" } } } }
+  /api/v1/partner/{partnerId}/restaurants/{restaurantId}/slots:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: restaurantId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      security: [{ bearer: [] }]
+      summary: The day's slots with their cover counters
+      parameters: [{ name: date, in: query, schema: { type: string, format: date } }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [date, slots], properties: { date: { type: string, format: date }, slots: { type: array, items: { $ref: "#/components/schemas/PartnerSlot" } } } } } } }
+  /api/v1/partner/{partnerId}/restaurant-slots/{slotId}:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: slotId, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      security: [{ bearer: [] }]
+      summary: "Block/unblock a slot, set its offer (empty string removes it) or go back to the rule's offer"
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { blocked: { type: boolean }, offer_text: { type: string, maxLength: 80 }, reset_offer: { type: boolean } } } } } }
+      responses:
+        "204": { description: Updated }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/restaurant-slots/{slotId}/cancel:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: slotId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { $ref: "#/components/parameters/IdempotencyKey" }
+    post:
+      security: [{ bearer: [] }]
+      summary: Cancel a slot; every reservation in it is cancelled and refunded in full (fee included) by a job
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 3, maxLength: 300 } } } } } }
+      responses:
+        "202": { description: Accepted }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/partner/{partnerId}/restaurants/{restaurantId}/reservations:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: restaurantId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      security: [{ bearer: [] }]
+      summary: "The day's reservations by slot (any partner role). The panel polls this every 10 seconds."
+      parameters: [{ name: date, in: query, schema: { type: string, format: date }, description: "Default today (IST)" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ReservationDay" } } } }
+  /api/v1/partner/{partnerId}/restaurants/{restaurantId}/reservations/seen:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: restaurantId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      security: [{ bearer: [] }]
+      summary: Clear this user's "new reservations" badge
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [seen_at], properties: { seen_at: { type: string, format: date-time } } } } } }
+  /api/v1/partner/{partnerId}/reservations/{bookingId}/status:
+    parameters:
+      - { $ref: "#/components/parameters/PartnerId" }
+      - { name: bookingId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      security: [{ bearer: [] }]
+      summary: "Arrived / Seated (same day) / No-show (from 15 minutes after the start) / booked (undo a no-show the same day). Any partner role."
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [status], properties: { status: { type: string, enum: [arrived, seated, no_show, booked] } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [reservation], properties: { reservation: { type: object, additionalProperties: true } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: "status_invalid, wrong_day, too_early, reservation_cancelled", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/admin/restaurants/review-queue:
+    get:
+      security: [{ bearer: [] }]
+      summary: Restaurants and revisions waiting for review, oldest first
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [queue], properties: { queue: { type: array, items: { $ref: "#/components/schemas/RestaurantReviewItem" } } } } } } }
+  /api/v1/admin/restaurants:
+    get:
+      security: [{ bearer: [] }]
+      summary: All restaurants
+      parameters: [{ name: status, in: query, schema: { $ref: "#/components/schemas/RestaurantStatus" } }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [restaurants], properties: { restaurants: { type: array, items: { type: object, additionalProperties: true } } } } } } }
+  /api/v1/admin/restaurants/{restaurantId}:
+    parameters: [{ name: restaurantId, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      security: [{ bearer: [] }]
+      summary: Restaurant (approved content) with its latest revision, for a side-by-side diff
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [restaurant, partner_name, latest_revision], additionalProperties: true, properties: { restaurant: { $ref: "#/components/schemas/PartnerRestaurant" }, partner_name: { type: string }, latest_revision: { oneOf: [{ $ref: "#/components/schemas/RestaurantRevision" }, { type: "null" }] } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/restaurants/{restaurantId}/review:
+    parameters: [{ name: restaurantId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      security: [{ bearer: [] }]
+      summary: Approve (publish; needs verified KYC) or reject a submitted restaurant
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [action], properties: { action: { type: string, enum: [approve, reject] }, reason: { type: string, maxLength: 500 } } } } } }
+      responses:
+        "200": { description: OK }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/restaurants/{restaurantId}/suspend:
+    parameters: [{ name: restaurantId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      security: [{ bearer: [] }]
+      summary: Suspend (hidden, no new reservations; existing ones stay) or unsuspend (published again)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [suspend], properties: { suspend: { type: boolean }, reason: { type: string, maxLength: 500 } } } } } }
+      responses:
+        "200": { description: OK }
+        "409": { description: "not_published, not_suspended", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/admin/restaurant-revisions/{revisionId}/review:
+    parameters: [{ name: revisionId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      security: [{ bearer: [] }]
+      summary: Approve (content goes live and is re-indexed for search) or reject a pending restaurant revision
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [action], properties: { action: { type: string, enum: [approve, reject] }, reason: { type: string, maxLength: 500 } } } } } }
+      responses:
+        "200": { description: OK }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/cuisines:
+    get:
+      security: [{ bearer: [] }]
+      summary: Every cuisine, active or not
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [cuisines], properties: { cuisines: { type: array, items: { $ref: "#/components/schemas/Cuisine" } } } } } } }
+  /api/v1/admin/cuisines/{slug}:
+    parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
+    put:
+      security: [{ bearer: [] }]
+      summary: Create or edit a cuisine
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string, minLength: 2, maxLength: 40 }, sort: { type: integer }, active: { type: boolean } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { cuisine: { $ref: "#/components/schemas/Cuisine" } } } } } }
