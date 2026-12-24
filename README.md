@@ -411,8 +411,12 @@ After a show ends the worker writes one settlement per show (partner panel → S
 ### Search (Phase 2B)
 
 - `GET /api/v1/search?city=&q=` searches movies, events and restaurants in one city and returns them grouped, exact title
-  matches first. It uses Postgres full-text (`tsvector` columns) plus `pg_trgm` word similarity (threshold 0.3), so
-  small typos still match. It is rate limited per IP (60/min).
+  matches first. It uses Postgres full-text search (`tsvector` columns, prefix matching on titles, cuisines, genres,
+  lineups and descriptions). Only when that finds nothing in any group does it fall back to `pg_trgm` word similarity on
+  titles (threshold **0.4**), so typos like "tidwater", "panir" or "papr lanturn" still match, while "chai" doesn't also
+  return "chaat" and "hotel" doesn't return "… House". The threshold was measured with 36 queries on the demo data (see
+  TESTING.md). Known limits: spelling variants of words that appear only in descriptions ("dosai", "golgappa") don't match,
+  and coming-soon movies (no shows yet) aren't searchable. It is rate limited per IP (60/min).
 - **Approved content only:** the search columns are generated from the approved name/description, never from a pending
   revision, so a pending edit isn't searchable until an admin approves it (approval updates the row, which re-indexes it).
 - Web: `/search?city=noida` (linked from every city page); app: the **Search** tab. Recent searches are kept on the
@@ -507,6 +511,64 @@ The linked account's own settlement schedule can still delay the money after rel
   unbuffered). Every message is exactly `{"seat_id","status"}`: no hold, booking or user ids. Concurrent streams
   are capped per client IP across instances (Redis counter, `SSE_MAX_PER_IP`) and connects are rate-limited.
 - **Idempotency:** POSTs that create or pay require `Idempotency-Key`. A retry replays the stored response with `Idempotent-Replayed: true`. The same key with a different body returns 422; a key still in flight returns 409.
+
+## Production readiness
+
+Everything below is a dev stub, a placeholder or an open decision. Each must be resolved (or consciously accepted) before
+launch. "Guarded" means the API or worker refuses to start with it outside dev.
+
+**Messages**
+
+- **OTP SMS:** `SMS_PROVIDER=log` prints the code (`DEV OTP …`) instead of sending it. Guarded: refused in staging/prod.
+  No real provider exists yet (`msg91` is planned), so **the API cannot start in staging/prod until one is built**.
+- **Notification SMS/WhatsApp and email** (booking confirmations, cancellations, refunds, KYC/bank notices, restaurant
+  alerts to partners): the worker always uses the dev loggers (`DEV SMS/WhatsApp`, `DEV email`). **Not guarded**: there is
+  no config switch yet, so a production worker would silently log instead of sending. Needs a provider (SMS/WhatsApp
+  templates registered under DLT rules, an email sender with SPF/DKIM) plus a startup guard.
+- **Push:** real (Expo Push API, `PUSH_PROVIDER=expo`); `PUSH_PROVIDER=log` prints instead (not guarded). Production needs
+  the EAS project id, an FCM V1 key and APNs credentials, a production EAS build and `EXPO_ACCESS_TOKEN` if Expo's enhanced
+  push security is on.
+
+**Payments and payouts**
+
+- `PAYMENT_PROVIDER=fake` (default) and the dev webhook simulator `DEV_WEBHOOK_SIM`: guarded (dev/test only).
+- Razorpay keys: guarded against test keys in prod and live keys outside prod. Before launch: live keys, the live webhook
+  URL and secret, and **automatic payment capture** in the Razorpay Dashboard.
+- **Razorpay Route** (delayed partner payouts) is off (`RAZORPAY_ROUTE_ENABLED=false`): Route must be activated on the live
+  account and each partner needs a linked account. Until then settlements are computed but paid out manually.
+- Commission (5% default) and convenience fees are business settings: confirm before launch.
+
+**Tax (TODO(CA): confirm with a chartered accountant)**
+
+- GST rate per event category (admin list starts at 0%, 18%, 40%).
+- GST treatment of restaurant deposits (default 0%).
+- Movie ticket GST split (5% up to ₹100 before GST, else 18%), TCS 0.5%, TDS 0.1% and its base (`TDS_BASE`, default
+  `excl_gst`).
+- GST invoices: the API returns the GST breakdown per booking, but no numbered tax invoice is generated or stored yet.
+
+**Keys and secrets**
+
+- `JWT_SECRET`, `OTP_PEPPER`, `BFF_SHARED_SECRET`: placeholders are guarded outside dev.
+- `KYC_ENC_KEY` and `QR_SIGNING_KEY`: guarded (required outside dev; in dev they are derived from `JWT_SECRET`, and those
+  fallbacks only run on a local machine). There is no key rotation: changing `KYC_ENC_KEY` makes stored PAN/account
+  numbers unreadable and changing `QR_SIGNING_KEY` invalidates issued QR codes, so back both up somewhere safe.
+
+**Data and operations**
+
+- **Demo seed:** `cmd/seed` creates a demo admin, a demo partner with invented, pre-approved KYC and demo content. It has
+  **no production guard**: never run it against a production database.
+- **KYC review is manual** (an admin compares the documents); there is no automated PAN or bank-account (penny-drop) check.
+- No error tracking, uptime monitoring or alerting is set up, and no database backup schedule is configured in this repo.
+- `CORS_ALLOWED_ORIGINS` and `TRUSTED_PROXIES` (or `BFF_SHARED_SECRET`) must be set for the real domains.
+- The cloudflared quick tunnel and the EAS development build are for local testing only. `apps/user-app/eas.json`'s
+  production profile still has `https://REPLACE-with-your-production-api-url`.
+- The brand name is a working name (`packages/brand/brand.json`).
+- Customer-facing legal pages (terms, privacy policy, cancellation and refund policy) don't exist yet.
+
+**Product decisions still open**
+
+- The partner Today view polls every 10 s (fine at launch scale; SSE later if needed).
+- Search: coming-soon movies aren't searchable; dish-name spelling variants only match in titles.
 
 ## Deploying (later)
 

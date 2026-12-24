@@ -358,6 +358,26 @@ func TestRestaurantRevisionsAndSearchUseApprovedContentOnly(t *testing.T) {
 	assert.Equal(t, []string{"Gigglefest Unplugged"}, titles(b.search("gigglefest"), "events"))
 }
 
+// Typo (trigram) matches are only tried when full text finds nothing, at
+// TrigramThreshold 0.4: cases from the 36-query check in TESTING.md.
+func TestSearchTypoMatchesOnlyWhenFullTextFindsNothing(t *testing.T) {
+	b := newBookingEnv(t, nil)
+	f := b.setupShow() // "The Paper Lantern" in testcity
+	for _, name := range []string{"Chaat Gali Corner", "The Last Chai Stall", "Glass Courtyard Cafe", "Zafrani Biryani House", "Paneer Palace Dhaba"} {
+		b.publishRestaurant(b.newRestaurant(f, name, "free", 10))
+	}
+	r := func(q string) []string { return titles(b.search(q), "restaurants") }
+
+	assert.Equal(t, []string{"The Last Chai Stall"}, r("chai"), "a full-text hit: no fuzzy 'chaat'")
+	assert.Equal(t, []string{"Chaat Gali Corner"}, r("chaat"), "a full-text hit: no fuzzy 'chai'")
+	assert.Equal(t, []string{"Glass Courtyard Cafe"}, r("court"), "prefix hit; 'Corner' (0.33) not added")
+	assert.ElementsMatch(t, []string{"Chaat Gali Corner", "The Last Chai Stall"}, r("chat"), "no full-text hit: both near spellings")
+	assert.Empty(t, r("hotel"), "'House' is 0.33, below the threshold")
+	assert.Equal(t, []string{"Zafrani Biryani House"}, r("biriyani"))
+	assert.Equal(t, []string{"Paneer Palace Dhaba"}, r("panir"))
+	assert.Equal(t, []string{"The Paper Lantern"}, titles(b.search("papr lanturn"), "movies"), "0.44, just above the threshold")
+}
+
 func TestSearchRankingTyposAndScope(t *testing.T) {
 	b := newBookingEnv(t, nil)
 	f := b.setupShow() // "The Paper Lantern", a show 3 h from now in testcity
