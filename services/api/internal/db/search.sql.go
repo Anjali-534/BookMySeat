@@ -86,30 +86,38 @@ func (q *Queries) SearchEvents(ctx context.Context, arg SearchEventsParams) ([]S
 
 const searchMovies = `-- name: SearchMovies :many
 
-SELECT m.id, m.slug, m.title, m.poster_url, m.certificate, m.genres, m.languages,
-       (lower(m.title) = $1::text)::bool AS exact
-FROM movies m
-WHERE m.status = 'active'
-  AND (m.search_tsv @@ to_tsquery('simple', $2::text) OR ($3::bool AND $1::text <% lower(m.title)))
-  AND EXISTS (SELECT 1 FROM shows s
-              JOIN screens sc ON sc.id = s.screen_id
-              JOIN venues v   ON v.id = sc.venue_id AND v.city_id = $4 AND v.status = 'active'
-              JOIN partners p ON p.id = s.partner_id AND p.status = 'approved'
-              WHERE s.movie_id = m.id AND s.status = 'scheduled' AND s.starts_at > now())
-ORDER BY (lower(m.title) = $1::text) DESC,
-         (lower(m.title) LIKE $1::text || '%') DESC,
-         ts_rank(m.search_tsv, to_tsquery('simple', $2::text)) DESC,
-         word_similarity($1::text, lower(m.title)) DESC,
-         m.title
-LIMIT $5::int
+WITH hits AS (
+    SELECT m.id, m.slug, m.title, m.poster_url, m.certificate, m.genres, m.languages, m.release_date, m.search_tsv,
+           EXISTS (SELECT 1 FROM shows s
+                   JOIN screens sc ON sc.id = s.screen_id
+                   JOIN venues v   ON v.id = sc.venue_id AND v.city_id = $4 AND v.status = 'active'
+                   JOIN partners p ON p.id = s.partner_id AND p.status = 'approved'
+                   WHERE s.movie_id = m.id AND s.status = 'scheduled' AND s.starts_at > now()) AS bookable
+    FROM movies m
+    WHERE m.status = 'active'
+      AND (m.search_tsv @@ to_tsquery('simple', $2::text) OR ($5::bool AND $1::text <% lower(m.title)))
+)
+SELECT h.id, h.slug, h.title, h.poster_url, h.certificate, h.genres, h.languages,
+       to_char(h.release_date, 'YYYY-MM-DD')::text AS release_date,
+       (lower(h.title) = $1::text)::bool AS exact,
+       (NOT h.bookable)::bool AS coming_soon
+FROM hits h
+WHERE h.bookable OR h.release_date > current_date
+ORDER BY (lower(h.title) = $1::text) DESC,
+         h.bookable DESC,
+         (lower(h.title) LIKE $1::text || '%') DESC,
+         ts_rank(h.search_tsv, to_tsquery('simple', $2::text)) DESC,
+         word_similarity($1::text, lower(h.title)) DESC,
+         h.title
+LIMIT $3::int
 `
 
 type SearchMoviesParams struct {
 	Q      string    `json:"q"`
 	Tsq    string    `json:"tsq"`
-	Fuzzy  bool      `json:"fuzzy"`
-	CityID uuid.UUID `json:"city_id"`
 	Lim    int32     `json:"lim"`
+	CityID uuid.UUID `json:"city_id"`
+	Fuzzy  bool      `json:"fuzzy"`
 }
 
 type SearchMoviesRow struct {
@@ -120,7 +128,9 @@ type SearchMoviesRow struct {
 	Certificate string    `json:"certificate"`
 	Genres      []string  `json:"genres"`
 	Languages   []string  `json:"languages"`
+	ReleaseDate string    `json:"release_date"`
 	Exact       bool      `json:"exact"`
+	ComingSoon  bool      `json:"coming_soon"`
 }
 
 // One search across movies, events and restaurants in a city (GET /search).
@@ -132,13 +142,16 @@ type SearchMoviesRow struct {
 // that finds nothing in any group (so "chai" doesn't also return "chaat").
 // Events and restaurants are searched on their rows, i.e. approved content
 // only (pending revisions live elsewhere).
+// Movies: bookable in the city (upcoming shows there) or coming soon (release
+// date ahead, no shows here yet). Coming-soon movies are flagged so the apps
+// label them and show no booking button. Bookable ones rank first.
 func (q *Queries) SearchMovies(ctx context.Context, arg SearchMoviesParams) ([]SearchMoviesRow, error) {
 	rows, err := q.db.Query(ctx, searchMovies,
 		arg.Q,
 		arg.Tsq,
-		arg.Fuzzy,
-		arg.CityID,
 		arg.Lim,
+		arg.CityID,
+		arg.Fuzzy,
 	)
 	if err != nil {
 		return nil, err
@@ -155,7 +168,9 @@ func (q *Queries) SearchMovies(ctx context.Context, arg SearchMoviesParams) ([]S
 			&i.Certificate,
 			&i.Genres,
 			&i.Languages,
+			&i.ReleaseDate,
 			&i.Exact,
+			&i.ComingSoon,
 		); err != nil {
 			return nil, err
 		}

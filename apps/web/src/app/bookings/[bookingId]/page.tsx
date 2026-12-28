@@ -12,6 +12,7 @@ import {
 } from "@bookmyseat/types";
 import { serverApi } from "@bookmyseat/web-core/server";
 import { BookingActions } from "@/components/BookingActions";
+import { BusPayment, BusTicket } from "@/components/BusTicket";
 import { Poster } from "@/components/Poster";
 import { RestaurantCover } from "@/components/RestaurantCover";
 import { TicketQR } from "@/components/TicketQR";
@@ -34,6 +35,8 @@ const CANCEL_REASON: Record<string, string> = {
   late_payment: "Your payment arrived after your hold ran out and the tickets went to someone else. It's being refunded in full.",
   amount_mismatch: "There was a problem with the payment amount. It's being refunded in full.",
   admin: "Cancelled by support.",
+  ticket_failed: "The operator couldn't issue your ticket. You get a full refund, including the convenience fee.",
+  operator_cancelled: "The operator cancelled this bus. You get a full refund, including the convenience fee.",
 };
 
 export default async function BookingPage({ params }: Props) {
@@ -49,6 +52,21 @@ export default async function BookingPage({ params }: Props) {
   const r = b.reservation;
   const isTable = b.vertical === "restaurant" && r !== null;
   const ticketLabel = (t: { kind: string; seat_label: string }) => (t.kind === "seat" ? `Seat ${t.seat_label}` : t.seat_label);
+  const bus = b.vertical === "bus" ? b.bus : null;
+
+  if (bus) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-6">
+        <Link href="/account" className="text-sm text-primary">← My bookings</Link>
+        <BusTicket booking={b} bus={bus} />
+        {b.cancel_reason && (
+          <p className="rounded-card bg-warning/10 p-4 text-sm text-warning">{CANCEL_REASON[b.cancel_reason]}</p>
+        )}
+        <BusPayment booking={b} bus={bus} />
+        <BookingActions booking={b} />
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">

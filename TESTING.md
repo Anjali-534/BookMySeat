@@ -1,7 +1,8 @@
 # Manual test checklist
 
 Phase 0 (auth, cities, partners), Phase 1 (movie booking, payments, cancellation, refunds, partner and admin tools) and
-Phase 2.0 + 2A + 2B (partner KYC and payout hold, events, restaurants and search).
+Phase 2.0 + 2A + 2B (partner KYC and payout hold, events, restaurants and search), Phase 3.0 (production guards, real
+SMS/email providers) and Phase 3A (bus, against the mock supplier).
 
 Setup: README steps 1–3 done, and the API console is visible (OTPs appear there as `DEV OTP … otp=123456`).
 The admin and demo partner numbers are `SEED_ADMIN_PHONE` and `SEED_PARTNER_PHONE`.
@@ -163,7 +164,7 @@ Noida) and keep the worker running (it builds the slots; the seed also builds th
 
 **Website (http://localhost:3000)**
 
-- [ ] `/noida` shows **Movies | Events | Restaurants**, with **Bus** and **Flights** greyed out as "Coming soon", and a **Search** link.
+- [ ] `/noida` shows **Movies | Events | Restaurants | Bus**, with **Flights** greyed out as "Coming soon", and a **Search** link. (With `FEATURE_BUS=false` in `services/api/.env`, Bus is greyed out too.)
 - [ ] **Restaurants** lists both demo restaurants on placeholder photos with cuisines, cost for two, "Free reservation" or "Deposit ₹300/guest", and the next offer.
 - [ ] Filters: a cuisine chip, **Pure veg**, **Under ₹… for two** and **Available tonight** (with a guest count) narrow the list; no match shows the empty message.
 - [ ] Banyan Courtyard Kitchen: opening hours (today in bold), date chips for 7 days, guests, slot chips (an orange dot = offer; picking it shows the offer). Pick a time → **Reserve**: you land on the booking page, status Confirmed, "Table for 2", a QR and the BKS code, "Free reservation" instead of a payment block.
@@ -175,7 +176,7 @@ Noida) and keep the worker running (it builds the slots; the seed also builds th
 
 **Phone (Expo Go)**
 
-- [ ] Home chips: Movies, Events, Restaurants, then "Bus · Coming soon" and "Flights · Coming soon" (not tappable).
+- [ ] Home chips: Movies, Events, Restaurants, **Bus** (opens the bus search), then "Flights · Coming soon" (not tappable).
 - [ ] Restaurants: filter chips and the list → restaurant screen → date chips, guests −/+, slot chips, special request → Reserve (free goes straight to the booking with a QR; deposit goes to Review & pay).
 - [ ] **Search** tab: results grouped Movies / Events / Restaurants; recent searches persist after closing the app; **Clear** works.
 - [ ] My Bookings shows the reservation tagged **Table**; its screen says "Your table", "Table for N" and "Show this QR at the restaurant". With the worker running and a reservation more than 2 h ahead, the reminder push arrives 2 h before (dev build only).
@@ -201,6 +202,59 @@ Noida) and keep the worker running (it builds the slots; the seed also builds th
 - [ ] Dashboard shows **Restaurants & edits awaiting review**; the restaurant review page shows the settings and, for an edit, the side-by-side diff. Approve / reject (reason required).
 - [ ] **Restaurants:** suspend a live restaurant (reason required): it disappears from the website and search; unsuspend brings it back.
 - [ ] **Cuisines:** add one, rename one, deactivate one (it disappears from the filters).
+
+## Search: coming-soon movies
+
+- [ ] Website `/search?city=noida`: type the title of a demo movie that is only in **Coming soon** on `/noida`: it appears in Movies, after any bookable match, with a **Coming soon** badge and "Releases …". Its page says "Coming soon. Releases …" and has no showtimes or booking button.
+- [ ] Phone **Search** tab: the same movie shows the **Coming soon** badge; its screen has no booking button.
+
+## Phase 3.0: production guards and providers
+
+Run these in a PowerShell window in `services/api`; restore your `.env` afterwards.
+
+- [ ] `$env:APP_ENV="staging"; go run ./cmd/api`: refuses to start and lists `SMS_PROVIDER=log` and `EMAIL_PROVIDER=log` (dev logger) with the other problems. `go run ./cmd/worker` refuses the same way.
+- [ ] With `APP_ENV=staging`, `SMS_PROVIDER=msg91` but no `MSG91_AUTH_KEY`: refused ("SMS_PROVIDER=msg91 needs MSG91_AUTH_KEY and MSG91_OTP_TEMPLATE_ID"). `EMAIL_PROVIDER=resend` without `RESEND_API_KEY` or a valid `EMAIL_FROM`: refused too.
+- [ ] `TRAVEL_PII_KEY=abc` (not 32 bytes): refused in any environment. Unset in staging: refused ("TRAVEL_PII_KEY is required outside dev").
+- [ ] `$env:APP_ENV="staging"; go run ./cmd/seed`: "refusing to seed demo data: APP_ENV=\"staging\" (only dev)". With `APP_ENV=dev` and a non-local `DATABASE_URL` host: refused too. Then `Remove-Item Env:APP_ENV`.
+- [ ] Back in dev: the worker console prints `DEV SMS/WhatsApp` and `DEV email` lines for a booking, as before.
+
+## Phase 3A: bus (mock supplier)
+
+Setup: `FEATURE_BUS` empty (on in dev), API and **worker** running. The mock supplier's operators and routes are invented;
+the demo cities are Bengaluru, Chennai, Hyderabad, Mumbai, Pune, Goa, Mysuru, Coimbatore, Kochi, Mangaluru, Vijayawada,
+Delhi, Jaipur and Ahmedabad. `PAYMENT_PROVIDER=fake` + `DEV_WEBHOOK_SIM=true` for the test payment button.
+
+**Website (http://localhost:3000)**
+
+- [ ] Home has **Book a bus**; `/bus` shows the From / To / date form (today to 60 days ahead) and popular routes.
+- [ ] Bengaluru → Chennai tomorrow: 4–8 buses with operator, bus type, times, duration, rating, "From ₹…" and seats left. **AC**, **Sleeper** and a departure window narrow the list; picking both AC and Non-AC means "any"; each sort works.
+- [ ] Same city twice: "Pick two different cities". Delhi → Kochi (over 1,500 km, the mock runs no buses): "No buses left on this day. Try another date."
+- [ ] **View seats** on a sleeper: lower and upper decks, booked seats grey, women-only seats pink. A 7th seat: "You can book up to 6 seats at a time". Continue stays disabled until a boarding and a dropping point are picked.
+- [ ] Travellers: the "exactly as on the traveller's photo ID" note; a women-only seat has Male disabled. A name with digits → the API's message (422) and you're back on Travellers. An ID type without a number → "give both … or neither".
+- [ ] Review: fare (includes GST), **Convenience fee ₹49**, **GST on fee (18%) ₹8.82**, total, the note "The convenience fee and its GST are not refunded if you cancel…", and the operator's policy lines (one of three mock policies, e.g. "48 hours or more before departure: 10% of the fare", …, "Less than 4 hours before departure: not cancellable").
+- [ ] Signed out, **Hold seats & pay** goes to login and back to the bus.
+- [ ] **Hold seats & pay** → Review & pay ("Bus fare (2 seats)", fee, GST, the fee note) → **Pay (test)** → the booking page says **Issuing ticket** and refreshes itself; within a few seconds (worker) **Confirmed** with the operator **PNR**, ticket number, boarding and dropping point, travellers with ID shown as `Passport ••••1234` only, and the payment block with the fee note and policy. No QR code. The worker console shows the confirmation SMS (`DEV SMS/WhatsApp`) and push.
+- [ ] Another browser, same bus: those seats are now grey.
+- [ ] **Change seats** on the payment screen releases the hold.
+- [ ] **Cancel ticket** on a confirmed ticket: "Cancel and get ₹… back … The operator's cancellation charge and the convenience fee aren't refunded." → refund = fare − the policy charge; the operator's charge shows in the payment block.
+- [ ] **My account** lists the bus booking tagged **Bus** ("Bengaluru → Chennai", operator, boarding point).
+- [ ] With `FEATURE_BUS=false` (restart the API): `/bus` is a 404, the Bus tab says "Coming soon", and the home page has no bus button.
+
+**Phone (Expo Go)**
+
+- [ ] Home → **Bus**: pick From and To in the city list (⇅ swaps), a date chip, **Search buses**; filter and sort chips work; a sold-out bus can't be opened.
+- [ ] Trip screen: decks, women-only seats, points, then Travellers (name, age, gender chips, optional ID chips + number), Review (fee + GST, note, policy), **Hold seats & pay** → Review & pay → **Pay (test)** → "Your bus ticket" shows **Issuing ticket**, then the PNR.
+- [ ] My Bookings shows it tagged **Bus**; **Cancel ticket** asks first and shows the refund.
+
+**Admin panel (http://localhost:3002) → Travel (bus)**
+
+- [ ] **Orders:** counts per status; filter by status; find by booking code.
+- [ ] An order: supplier (trip id, block key, ticket number, PNR, attempts, checks), money (fare, fare GST with `liable: undetermined`, fee, supplier wallet debit), travellers with masked IDs only, and the supplier calls.
+- [ ] **Supplier wallet:** balance ₹2,00,000 (mock), minimum ₹5,000, ledger with one debit per ticket. **Record a top-up** (amount + note) adds a ledger row.
+- [ ] **Fees:** change bus to ₹59 per traveller: the website's review screen shows "Convenience fee (₹59 per traveller)" for new bookings; an existing booking keeps its fee. Put it back to ₹49 per booking.
+- [ ] **Reconciliation → Run now** adds a run (checked / changed / errors) and lists recent supplier calls.
+- [ ] Set `BUS_GST_LIABILITY=company=operator,non_company=platform,unknown=platform` and restart: new tickets show "of which GST 5%" in the payment block; without it customers never see the fare GST.
+- [ ] Needs attention, refusals, crash recovery, operator cancellations, the low-wallet refusal and the 90-day purge come from supplier faults; they are covered by the automated tests below (`bus_test.go`).
 
 ## End to end on real devices: Razorpay test keys, cloudflared, EAS dev build, webcam gate, push
 
@@ -306,5 +360,17 @@ Android phone on the **same Wi-Fi** as the laptop, and the laptop's webcam. All 
 - `TestSearchTypoMatchesOnlyWhenFullTextFindsNothing`: the search tuning cases (chai/chaat, court/corner, hotel/house, biriyani, panir, papr lanturn).
 - Search quality check (manual, 2026-12-24): 36 queries (exact, typo, partial, Hindi spellings such as biryani/biriyani/biriani, and negatives) on the demo data plus five invented test restaurants. Trigram threshold 0.3: 20 ok, 11 with false positives. Threshold 0.4 with "typo matches only when full text finds nothing": 27 ok, no unrelated false positives. The four remaining extra results share a whole word ("Momo Bowl Express" for "monson express") or are genuinely ambiguous ("chat"). The five misses are coming-soon movies (not searchable by design) and description-only spelling variants ("dosai", "golgappa").
 - Unit tests: `internal/restaurants` (hours validation, rules inside hours, slot planning, the partner money note) and `internal/search` (query normalisation, prefix query).
+- `TestSearchComingSoonMovies` (restaurants_test.go): a movie releasing later is found (typos too), ranked after bookable movies and flagged `coming_soon` with its release date; its page has no showtimes; a released movie with no shows in the city and an archived movie are not returned; the city scope still applies.
+
+Phase 3.0:
+
+- `internal/config`: `TestDevFallbacksOnlyOnLocalMachine` (the fallback table now includes the SMS and email dev loggers, the derived travel key and the mock bus supplier), `TestDevLoggersOnlyInDevOrTest`, `TestMessagingProviderSettings` (MSG91 / Resend settings required), `TestTravelPIIKeyRules` (32 bytes, required outside dev), `TestSeedAllowed` (APP_ENV=dev and a local database only), `TestBusSettings`.
+- `internal/messaging` (against local stub servers, no real account): MSG91 OTP API request, the kind's Flow template and variables, error classification (permanent vs retryable), Resend request with the idempotency key, `FromConfig`.
+
+Phase 3A:
+
+- `internal/travel`: fee per booking / per traveller with 18% GST, fare GST and liability by operator entity, passenger name and ID validation, the ID box bound to the passenger row (a sealed number can't be moved to another passenger), policy charges by hours before departure.
+- `internal/travel/bus`: `TestContractMock` runs the supplier contract suite (`bustest.Run`: search, layout, block, fare re-quote, sold-out, confirm, idempotent status, unknown outcomes, cancel quote and cancel, operator cancellation, balance) against the mock. `TestContractSandbox` runs the same suite against a real supplier sandbox when `BUS_CONTRACT_PROVIDER` is set (skipped until Phase 3A.2).
+- `internal/server/bus_test.go`: feature flag off (404s, `/features`); search and trip; book → pay → `processing` → ticketed with the PNR (no gate QR), the wallet debit, the confirmation message with the PNR, masked IDs in customer and admin responses; fare changes (stale fare and a supplier re-quote, which the customer can then accept), seat contention between two customers, validation (names, IDs, women-only seats, points, max seats); hold expiry releases the order and a late payment is refunded; a refused ticket refunds everything including the fee; an unknown outcome is checked (never re-confirmed) and ends in needs attention, then admin resolve; a worker crash after the supplier call never tickets twice; reconciliation (operator cancellation refunded in full, stuck orders settled); customer cancellation (refund = fare − charge, fee kept, inside the last tier refused with `not_cancellable`); low wallet takes no payment; fee settings and the GST liability switch; passenger data purged 90 days after arrival.
 
 Set `$env:TEST_LOG = "1"` to see the API's log lines while a test runs.

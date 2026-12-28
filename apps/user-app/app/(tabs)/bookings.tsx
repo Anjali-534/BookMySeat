@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, View } from "react-native";
-import { BOOKING_STATUS_LABELS, formatPaise, formatShowDate, formatShowTime, type BookingSummary } from "@bookmyseat/types";
+import { BOOKING_STATUS_LABELS, formatPaise, formatShowDate, formatShowTime, VERTICAL_LABELS, type BookingSummary } from "@bookmyseat/types";
 import { EmptyState, Screen } from "@/components/ui";
 import { api } from "@/lib/api";
 import { colors, radius, spacing, type } from "@/theme/theme";
@@ -49,7 +49,7 @@ export default function Bookings() {
               </View>
               <Text style={type.caption}>{formatShowDate(b.starts_at)}, {formatShowTime(b.starts_at)} · {b.venue_name}</Text>
               <Text style={type.caption}>
-                {b.vertical === "event" ? "Event" : b.vertical === "restaurant" ? "Table" : "Movie"} · {b.seats} · {formatPaise(b.total_paise)}
+                {VERTICAL_LABELS[b.vertical]} · {b.seats} · {formatPaise(b.total_paise)}
               </Text>
             </Pressable>
           )}

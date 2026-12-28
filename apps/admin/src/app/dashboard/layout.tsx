@@ -31,6 +31,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     { href: "/dashboard/banners", label: "Banners" },
     { href: "/dashboard/bookings", label: "Bookings" },
     { href: "/dashboard/settlements", label: "Settlements" },
+    { href: "/dashboard/travel", label: "Travel (bus)" },
   ];
   return (
     <div className="flex min-h-dvh flex-col sm:flex-row">

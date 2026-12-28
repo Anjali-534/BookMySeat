@@ -58,7 +58,7 @@ UPDATE shows SET settled_at = now() WHERE id = @id;
 SELECT b.id, b.code, b.status, b.seat_count, b.ticket_amount_paise, b.confirmed_at, b.checked_in_at,
        (SELECT string_agg(bi.seat_label, ', ' ORDER BY bi.seat_label) FROM booking_items bi WHERE bi.booking_id = b.id)::text AS seats
 FROM bookings b
-WHERE b.target_id = @show_id AND b.partner_id = @partner_id AND b.status IN ('confirmed', 'cancelled')
+WHERE b.target_id = @show_id AND b.partner_id = @partner_id::uuid AND b.status IN ('confirmed', 'cancelled')
 ORDER BY b.confirmed_at NULLS LAST;
 
 -- name: GetShowForUpdate :one

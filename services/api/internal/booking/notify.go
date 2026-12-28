@@ -2,6 +2,7 @@ package booking
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/Anjali-534/bookmyseat/services/api/internal/db"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/notify"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/pricing"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/travel/bus"
 )
 
 // ReminderBefore is how long before the show the reminder push goes out.
@@ -44,8 +46,11 @@ func notifyConfirmed(ctx context.Context, q *db.Queries, bookingID uuid.UUID) er
 		return err
 	}
 	data := map[string]string{"booking_id": b.ID.String(), "url": "/booking/" + b.ID.String(), "phone": b.UserPhone}
-	if b.Vertical == VerticalRestaurant {
+	switch b.Vertical {
+	case VerticalRestaurant:
 		return notifyReservationConfirmed(ctx, q, b, data)
+	case VerticalBus:
+		return notifyBusConfirmed(ctx, q, b, data)
 	}
 	if err := notify.Enqueue(ctx, q, notify.Message{
 		UserID: b.UserID, BookingID: b.ID, Kind: notify.KindConfirmed, Key: "confirmed:" + b.ID.String(), Data: data,
@@ -71,6 +76,9 @@ var cancelText = map[string]string{
 	"late_payment":    "Your payment arrived after the seats were released, so it's being refunded in full (%s).",
 	"amount_mismatch": "There was a problem with the payment amount. It's being refunded in full (%s).",
 	"admin":           "Support cancelled this booking. Refund: %s.",
+	// bus
+	"ticket_failed":      "The operator couldn't issue your ticket. Everything you paid (%s) is being refunded, convenience fee included.",
+	"operator_cancelled": "The operator cancelled this trip. Everything you paid (%s) is being refunded, convenience fee included.",
 }
 
 func notifyCancelled(ctx context.Context, q *db.Queries, bookingID uuid.UUID, reason string, refundPaise int64) error {
@@ -168,6 +176,41 @@ func notifyReservationConfirmed(ctx context.Context, q *db.Queries, b db.GetBook
 	return notifyPartnerReservation(ctx, q, b.ID, notify.KindPartnerReservationNew, "", 0)
 }
 
+// ---------- bus ----------
+
+func notifyBusConfirmed(ctx context.Context, q *db.Queries, b db.GetBookingNotifyInfoRow, data map[string]string) error {
+	o, err := q.GetTravelOrder(ctx, *b.TravelOrderID)
+	if err != nil {
+		return err
+	}
+	var bp bus.Point
+	_ = json.Unmarshal(o.BoardingPoint, &bp)
+	board := b.StartsAt
+	if !bp.Time.IsZero() {
+		board = bp.Time
+	}
+	pnr := ""
+	if o.Pnr != nil {
+		pnr = " · PNR " + *o.Pnr
+	}
+	if err := notify.Enqueue(ctx, q, notify.Message{
+		UserID: b.UserID, BookingID: b.ID, Kind: notify.KindConfirmed, Key: "confirmed:" + b.ID.String(), Data: data,
+		Title: "Bus ticket confirmed: " + b.Title,
+		Body:  fmt.Sprintf("%s · %s · Board at %s, %s · Seats %s%s · Code %s", when(b.StartsAt), o.OperatorName, bp.Name, board.In(ist).Format("3:04 PM"), b.Seats, pnr, b.Code),
+	}, notify.ChannelPush, notify.ChannelSMS); err != nil {
+		return err
+	}
+	if at := board.Add(-ReminderBefore); at.After(time.Now().Add(5 * time.Minute)) {
+		return notify.Enqueue(ctx, q, notify.Message{
+			UserID: b.UserID, BookingID: b.ID, Kind: notify.KindReminder, Key: "reminder:" + b.ID.String(), Data: data,
+			SendAfter: at,
+			Title:     "Your bus to " + o.Destination + " leaves in 2 hours",
+			Body:      fmt.Sprintf("Board at %s by %s%s. Seats %s. Carry a photo ID.", bp.Name, board.In(ist).Format("3:04 PM"), pnr, b.Seats),
+		}, notify.ChannelPush)
+	}
+	return nil
+}
+
 func reservationCancelText(reason string, refund int64) string {
 	switch reason {
 	case "user":
@@ -195,7 +238,10 @@ func notifyPartnerReservation(ctx context.Context, q *db.Queries, bookingID uuid
 	if err != nil {
 		return err
 	}
-	people, err := q.ListPartnerAlertRecipients(ctx, r.PartnerID)
+	if r.PartnerID == nil {
+		return nil
+	}
+	people, err := q.ListPartnerAlertRecipients(ctx, *r.PartnerID)
 	if err != nil {
 		return err
 	}

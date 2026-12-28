@@ -14,6 +14,7 @@ import (
 	"github.com/Anjali-534/bookmyseat/services/api/internal/config"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/db"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/jobs"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/messaging"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/notify"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/payments/razorpay"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/platform/logx"
@@ -48,17 +49,29 @@ func main() {
 	q := db.New(pool)
 
 	gw := razorpay.FromConfig(cfg.PaymentProvider, cfg.RazorpayKeyID, cfg.RazorpayKeySecret, config.FakeKeySecret)
-	svc := booking.NewService(pool, gw, seatevents.NewPublisher(rdb, log), server.BookingConfig(cfg), log)
+	bcfg := server.BookingConfig(cfg)
+	if bcfg.Bus, err = server.BusConfig(cfg, rdb, nil); err != nil {
+		log.Error("bus", "err", err)
+		os.Exit(1)
+	}
+	svc := booking.NewService(pool, gw, seatevents.NewPublisher(rdb, log), bcfg, log)
+	if bcfg.Bus != nil {
+		log.Info("bus", "provider", bcfg.Bus.Provider.Name(), "gst_liability_set", bcfg.Bus.GSTLiability != nil)
+	}
 	log.Info("payments", "provider", gw.Name(), "route_enabled", cfg.RazorpayRouteEnabled)
 
 	var push notify.PushSender = notify.NewExpo(cfg.ExpoAccessToken)
 	if cfg.PushProvider == "log" {
 		push = notify.LogPush{Log: log}
 	}
-	dispatcher := notify.NewDispatcher(pool, push, notify.LogSMS{Log: log}, log)
-	dispatcher.Email = notify.LogEmail{Log: log}
+	senders, err := messaging.FromConfig(cfg, log)
+	if err != nil {
+		log.Error("messaging", "err", err)
+		os.Exit(1)
+	}
+	dispatcher := notify.NewDispatcher(pool, push, senders.SMS, senders.Email, log)
 	dispatcher.StillRelevant = svc.ReminderStillRelevant
-	log.Info("notifications", "push", cfg.PushProvider, "sms", "dev logger", "email", "dev logger")
+	log.Info("notifications", "push", cfg.PushProvider, "sms", cfg.SMSProvider, "email", cfg.EmailProvider)
 
 	r := jobs.NewRunner(pool, log)
 	r.Every("send_notifications", 5*time.Second, dispatcher.Run)
@@ -94,6 +107,22 @@ func main() {
 	r.Handle(booking.JobSettleShow, svc.SettleShowJob)
 	r.Handle(booking.JobRouteRelease, svc.RouteReleaseJob)
 	r.Handle(restaurants.JobMaterialise, mat.Job)
+	if bcfg.Bus != nil {
+		r.Handle(booking.JobBusConfirm, svc.BusConfirmJob)
+		r.Handle(booking.JobBusStatus, svc.BusStatusJob)
+		r.Every("bus_reconcile", time.Hour, func(ctx context.Context) error {
+			_, err := svc.ReconcileBus(ctx)
+			return err
+		})
+	}
+	// Runs even with the bus off: orders made while it was on still get purged.
+	r.Every("purge_travel_pii", 24*time.Hour, func(ctx context.Context) error {
+		n, err := svc.PurgeTravelPII(ctx)
+		if n > 0 {
+			log.Info("travel passenger data purged", "orders", n)
+		}
+		return err
+	})
 
 	log.Info("worker started")
 	r.Run(ctx)

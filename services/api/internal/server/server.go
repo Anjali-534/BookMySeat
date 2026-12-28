@@ -33,6 +33,8 @@ import (
 	"github.com/Anjali-534/bookmyseat/services/api/internal/search"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/seatevents"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/tickets"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/travel"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/travel/bus"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/users"
 )
 
@@ -44,6 +46,8 @@ type Deps struct {
 	SMS   auth.SmsSender
 	// Gateway overrides the payment gateway built from config (tests pass a Fake).
 	Gateway razorpay.Gateway
+	// Bus overrides the bus supplier built from config (tests pass a Mock).
+	Bus bus.Provider
 	// Stop ends open SSE streams when closed (pass the shutdown signal). Optional.
 	Stop <-chan struct{}
 }
@@ -108,7 +112,14 @@ func New(d Deps, limits AuthRateLimits) (*gin.Engine, error) {
 		gw = razorpay.FromConfig(d.Cfg.PaymentProvider, d.Cfg.RazorpayKeyID, d.Cfg.RazorpayKeySecret, config.FakeKeySecret)
 	}
 	pub := seatevents.NewPublisher(d.Redis, d.Log)
-	bookSvc := booking.NewService(d.Pool, gw, pub, BookingConfig(d.Cfg), d.Log)
+	bcfg := BookingConfig(d.Cfg)
+	busCfg, err := BusConfig(d.Cfg, d.Redis, d.Bus)
+	if err != nil {
+		return nil, err
+	}
+	bcfg.Bus = busCfg
+	bookSvc := booking.NewService(d.Pool, gw, pub, bcfg, d.Log)
+	busH := booking.NewBusHandler(bookSvc, d.Redis, d.Cfg.BusEnabled())
 	bookingH := booking.NewHandler(bookSvc)
 	webhook := booking.NewWebhook(bookSvc, d.Cfg.WebhookSecret(), d.Log)
 	catalogH := catalog.NewHandler(q)
@@ -181,6 +192,11 @@ func New(d Deps, limits AuthRateLimits) (*gin.Engine, error) {
 	v1.GET("/restaurants/:slug", restH.GetPublic)
 	v1.GET("/restaurants/:slug/slots", restH.PublicSlots)
 	v1.GET("/search", mw.RateLimitIP(limiter, d.Log, "search", limits.Search), searchH.Search)
+	// Travel (behind FEATURE_BUS; flights in Phase 3B).
+	v1.GET("/features", busH.Features)
+	v1.GET("/bus/cities", busH.Cities)
+	v1.GET("/bus/search", mw.RateLimitIP(limiter, d.Log, "search", limits.Search), busH.Search)
+	v1.GET("/bus/trips/:tripId", busH.Trip)
 
 	// ---- Razorpay webhooks (signature-verified, no auth)
 	v1.POST("/webhooks/razorpay", webhook.Handle)
@@ -198,6 +214,7 @@ func New(d Deps, limits AuthRateLimits) (*gin.Engine, error) {
 	authed.POST("/shows/:showId/holds", mw.RateLimitUser(limiter, d.Log, "hold", limits.Hold), idem, bookingH.Hold)
 	authed.POST("/sessions/:sessionId/holds", mw.RateLimitUser(limiter, d.Log, "hold", limits.Hold), idem, bookingH.HoldSession)
 	authed.POST("/restaurant-slots/:slotId/reservations", mw.RateLimitUser(limiter, d.Log, "hold", limits.Hold), idem, restH.Reserve)
+	authed.POST("/bus/holds", mw.RateLimitUser(limiter, d.Log, "hold", limits.Hold), idem, busH.Hold)
 	authed.GET("/bookings", bookingH.List)
 	authed.GET("/bookings/:bookingId", bookingH.Get)
 	authed.POST("/bookings/:bookingId/release", bookingH.Release)
@@ -296,6 +313,17 @@ func New(d Deps, limits AuthRateLimits) (*gin.Engine, error) {
 	adm.POST("/restaurant-revisions/:revisionId/review", restH.AdminReviewRevision)
 	adm.GET("/cuisines", restH.AdminCuisines)
 	adm.PUT("/cuisines/:slug", restH.AdminPutCuisine)
+	adm.GET("/travel/orders", busH.AdminOrders)
+	adm.GET("/travel/orders/:orderId", busH.AdminOrder)
+	adm.POST("/travel/orders/:orderId/resolve", busH.AdminResolve)
+	adm.POST("/travel/orders/:orderId/recheck", busH.AdminRecheck)
+	adm.GET("/travel/wallet", busH.AdminWallet)
+	adm.POST("/travel/wallet/topups", busH.AdminTopUp)
+	adm.GET("/travel/fees", busH.AdminFees)
+	adm.PUT("/travel/fees/:vertical", busH.AdminPutFee)
+	adm.POST("/travel/reconcile", busH.AdminReconcile)
+	adm.GET("/travel/reconciliation", busH.AdminReconRuns)
+	adm.GET("/travel/calls", busH.AdminCalls)
 
 	// ---- dev-only webhook simulator (config refuses DEV_WEBHOOK_SIM outside dev)
 	if fake, ok := gw.(*razorpay.Fake); ok && d.Cfg.DevWebhookSim && (d.Cfg.IsDev() || d.Cfg.AppEnv == "test") {
@@ -315,6 +343,29 @@ func BookingConfig(c config.Config) booking.Config {
 		MaxSeatsPerBooking: cmp.Or(c.MaxSeatsPerBooking, 10), RouteEnabled: c.RazorpayRouteEnabled,
 		KeySecret: c.KeySecret(), TDSBase: pricing.TDSBase(c.TDSBase), Signer: QRSigner(c),
 	}
+}
+
+// BusConfig builds the bus vertical (shared with the worker): nil when
+// FEATURE_BUS is off. p overrides the supplier built from config.
+func BusConfig(c config.Config, rdb *redis.Client, p bus.Provider) (*booking.BusConfig, error) {
+	if !c.BusEnabled() {
+		return nil, nil
+	}
+	if p == nil {
+		var err error
+		if p, err = travel.BusFromConfig(c, rdb); err != nil {
+			return nil, err
+		}
+	}
+	box, err := travel.NewBox(c.TravelKey())
+	if err != nil {
+		return nil, err
+	}
+	lia, err := config.ParseGSTLiability(c.BusGSTLiability)
+	if err != nil {
+		return nil, err
+	}
+	return &booking.BusConfig{Provider: p, Box: box, GSTRateBps: c.BusGSTRateBps, GSTLiability: lia, WalletMin: c.WalletMinBalancePaise}, nil
 }
 
 // QRSigner builds the ticket QR signer from config (the seed is always 32 bytes).

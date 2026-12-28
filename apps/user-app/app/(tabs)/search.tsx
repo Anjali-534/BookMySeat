@@ -3,7 +3,7 @@ import { router } from "expo-router";
 import * as SecureStore from "expo-secure-store";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { apiErrorMessage, formatPaise, formatShowDate, type SearchResults } from "@bookmyseat/types";
+import { apiErrorMessage, formatDateOnly, formatPaise, formatShowDate, type SearchResults } from "@bookmyseat/types";
 import { EmptyState, ErrorText, Screen } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAppState } from "@/state/app-state";
@@ -138,7 +138,8 @@ export default function Search() {
                   <Item
                     key={m.id}
                     title={m.title}
-                    sub={[m.certificate, m.languages.join(", ")].filter(Boolean).join(" · ")}
+                    badge={m.coming_soon ? "Coming soon" : undefined}
+                    sub={[m.coming_soon ? `Releases ${formatDateOnly(m.release_date)}` : null, m.certificate, m.languages.join(", ")].filter(Boolean).join(" · ")}
                     onPress={() => go(() => router.push({ pathname: "/movie/[slug]", params: { slug: m.slug } }))}
                   />
                 ))}
@@ -184,10 +185,13 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-function Item({ title, sub, onPress }: { title: string; sub: string; onPress: () => void }) {
+function Item({ title, sub, badge, onPress }: { title: string; sub: string; badge?: string; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} accessibilityRole="button" style={({ pressed }) => [styles.item, pressed && { backgroundColor: colors.bg }]}>
-      <Text style={[type.body, { fontWeight: "600" }]} numberOfLines={1}>{title}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+        <Text style={[type.body, { fontWeight: "600", flexShrink: 1 }]} numberOfLines={1}>{title}</Text>
+        {!!badge && <Text style={styles.badge}>{badge}</Text>}
+      </View>
       {!!sub && <Text style={type.caption} numberOfLines={1}>{sub}</Text>}
     </Pressable>
   );
@@ -200,5 +204,9 @@ const styles = StyleSheet.create({
   },
   recent: { paddingHorizontal: spacing.md, paddingVertical: 6, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface },
   group: { marginTop: spacing.sm, backgroundColor: colors.surface, borderRadius: radius.card, borderWidth: 1, borderColor: colors.line, overflow: "hidden" },
+  badge: {
+    fontSize: 11, fontWeight: "600", color: colors.muted, borderWidth: 1, borderColor: colors.line,
+    borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 2, overflow: "hidden",
+  },
   item: { paddingHorizontal: spacing.md, paddingVertical: spacing.md, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
 });

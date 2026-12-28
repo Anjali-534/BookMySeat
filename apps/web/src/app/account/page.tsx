@@ -1,11 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { BOOKING_STATUS_LABELS, formatPaise, formatShowDate, formatShowTime, type BookingSummary } from "@bookmyseat/types";
+import { BOOKING_STATUS_LABELS, VERTICAL_LABELS, formatPaise, formatShowDate, formatShowTime, type BookingSummary } from "@bookmyseat/types";
 import { requireUser, serverApi } from "@bookmyseat/web-core/server";
 import { LogoutButton } from "@bookmyseat/web-core/client";
 import { authConfig } from "@/lib/auth-config";
-
-const VERTICAL_LABEL: Record<BookingSummary["vertical"], string> = { movie: "Movie", event: "Event", restaurant: "Table" };
 
 export const metadata: Metadata = { title: "My account", robots: { index: false } };
 
@@ -16,7 +14,8 @@ export default async function AccountPage() {
   const { data } = await api.GET("/api/v1/bookings");
   const bookings = data?.bookings ?? [];
   const now = Date.now();
-  const upcoming = bookings.filter((b) => b.status === "confirmed" && Date.parse(b.starts_at) > now);
+  // A paid bus booking is "processing" until the operator issues the ticket.
+  const upcoming = bookings.filter((b) => (b.status === "confirmed" || b.status === "processing") && Date.parse(b.starts_at) > now);
   const past = bookings.filter((b) => !upcoming.includes(b) && b.status !== "pending_payment");
 
   return (
@@ -58,7 +57,7 @@ function BookingList({ items }: { items: BookingSummary[] }) {
           <Link href={`/bookings/${b.id}`} className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 hover:bg-bg">
             <span>
               <span className="mr-2 rounded-full bg-bg px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted">
-                {VERTICAL_LABEL[b.vertical]}
+                {VERTICAL_LABELS[b.vertical]}
               </span>
               <span className="font-medium">{b.title}</span>
               <span className="block text-xs text-muted">

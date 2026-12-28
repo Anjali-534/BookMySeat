@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiErrorMessage, formatPaise, formatShowDate, type SearchResults } from "@bookmyseat/types";
+import { apiErrorMessage, formatDateOnly, formatPaise, formatShowDate, type SearchResults } from "@bookmyseat/types";
 import { browserApi } from "@bookmyseat/web-core/client";
 
 const RECENT_KEY = "bookmyseat.recent-searches";
@@ -128,8 +128,17 @@ export function SearchBox({ city, cityName, initialQuery }: { city: string; city
               {res.movies.map((m) => (
                 <li key={m.id}>
                   <Link href={`/movies/${m.slug}?city=${city}`} className={item}>
-                    <span className="font-medium">{m.title}</span>
-                    <span className="text-xs text-muted">{[m.certificate, m.languages.join(", "), m.genres.join(", ")].filter(Boolean).join(" · ")}</span>
+                    <span className="flex items-center gap-2">
+                      <span className="font-medium">{m.title}</span>
+                      {m.coming_soon && (
+                        <span className="rounded-full bg-bg px-2 py-0.5 text-[11px] font-medium text-muted">Coming soon</span>
+                      )}
+                    </span>
+                    <span className="text-xs text-muted">
+                      {[m.coming_soon ? `Releases ${formatDateOnly(m.release_date)}` : null, m.certificate, m.languages.join(", "), m.genres.join(", ")]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
                   </Link>
                 </li>
               ))}

@@ -20,6 +20,7 @@ import (
 	"github.com/joho/godotenv"
 
 	"github.com/Anjali-534/bookmyseat/services/api/internal/auth"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/config"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/db"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/httpx/mw"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/platform/store"
@@ -37,6 +38,10 @@ func run(ctx context.Context) error {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
 		return errors.New("DATABASE_URL is not set")
+	}
+	// Demo data only ever goes into a dev database on this machine.
+	if err := config.SeedAllowed(os.Getenv("APP_ENV"), url, os.Getenv("RAILWAY_ENVIRONMENT"), os.Getenv("RAILWAY_PROJECT_ID")); err != nil {
+		return err
 	}
 	adminPhone, err := phoneFromEnv("SEED_ADMIN_PHONE")
 	if err != nil {

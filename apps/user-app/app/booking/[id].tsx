@@ -12,6 +12,7 @@ import {
   tableLabel,
   type Booking,
 } from "@bookmyseat/types";
+import { BusTicket } from "@/components/BusTicket";
 import { Poster } from "@/components/Poster";
 import { RestaurantCover } from "@/components/RestaurantsHome";
 import { TicketQR } from "@/components/TicketQR";
@@ -25,6 +26,14 @@ const REFUND: Record<string, string> = {
   processing: "Refund in progress (5-7 working days)",
   processed: "Refunded",
   failed: "Refund failed: support has been notified",
+};
+
+const BUS_CANCEL: Record<string, string> = {
+  user: "You cancelled this ticket.",
+  ticket_failed: "The operator couldn't issue your ticket. You get a full refund, including the convenience fee.",
+  operator_cancelled: "The operator cancelled this bus. You get a full refund, including the convenience fee.",
+  late_payment: "Your payment arrived after the seats were released. It's being refunded in full.",
+  admin: "Cancelled by support.",
 };
 
 export default function BookingScreen() {
@@ -46,7 +55,7 @@ export default function BookingScreen() {
   }, [load]);
 
   // Keep checking while a payment or refund is still in flight.
-  const inFlight = !!b && (b.status === "pending_payment" || b.refunds.some((r) => r.status === "pending" || r.status === "processing"));
+  const inFlight = !!b && (b.status === "pending_payment" || b.status === "processing" || b.refunds.some((r) => r.status === "pending" || r.status === "processing"));
   useEffect(() => {
     if (!inFlight) return;
     const t = setInterval(load, 4000);
@@ -56,11 +65,12 @@ export default function BookingScreen() {
   function confirmCancel() {
     if (!b) return;
     const freeTable = b.vertical === "restaurant" && b.total_paise === 0;
+    const bus = b.vertical === "bus";
     Alert.alert(
-      freeTable ? "Cancel reservation?" : "Cancel booking?",
+      freeTable ? "Cancel reservation?" : bus ? "Cancel ticket?" : "Cancel booking?",
       freeTable
         ? "The restaurant is told straight away."
-        : `You'll get ${formatPaise(b.cancellation.refund_paise)} back in 5-7 working days. The convenience fee isn't refunded.`,
+        : `You'll get ${formatPaise(b.cancellation.refund_paise)} back in 5-7 working days. ${bus ? "The operator's cancellation charge and the convenience fee aren't refunded." : "The convenience fee isn't refunded."}`,
       [
         { text: freeTable ? "Keep table" : "Keep booking", style: "cancel" },
         { text: freeTable ? "Cancel reservation" : "Cancel booking", style: "destructive", onPress: cancel },
@@ -86,6 +96,23 @@ export default function BookingScreen() {
   const confirmed = b.status === "confirmed";
   const rv = b.reservation;
   const table = b.vertical === "restaurant" && rv !== null;
+
+  if (b.vertical === "bus" && b.bus) {
+    return (
+      <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
+        <Stack.Screen options={{ title: "Your bus ticket" }} />
+        <BusTicket booking={b} bus={b.bus} />
+        {b.status === "pending_payment" && <Text style={type.caption}>Confirming your payment…</Text>}
+        {b.status === "processing" && <Text style={type.caption}>Payment received. We're getting your ticket from the operator…</Text>}
+        {b.cancel_reason && <Text style={[type.caption, { color: colors.warning }]}>{BUS_CANCEL[b.cancel_reason] ?? "This booking was cancelled."}</Text>}
+        {error && <ErrorText>{error}</ErrorText>}
+        {confirmed && b.cancellation.cancellable && <Button title="Cancel ticket" variant="ghost" onPress={confirmCancel} loading={busy} />}
+        {confirmed && !b.cancellation.cancellable && b.cancellation.reason ? (
+          <Text style={[type.caption, { textAlign: "center" }]}>{b.cancellation.reason}</Text>
+        ) : null}
+      </ScrollView>
+    );
+  }
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>

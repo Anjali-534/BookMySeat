@@ -13,7 +13,7 @@ export function BookingActions({ booking: b }: { booking: Booking }) {
   const [error, setError] = useState<string | null>(null);
   const key = useRef<string | null>(null);
 
-  const inFlight = b.status === "pending_payment" || b.refunds.some((r) => r.status === "pending" || r.status === "processing");
+  const inFlight = b.status === "pending_payment" || b.status === "processing" || b.refunds.some((r) => r.status === "pending" || r.status === "processing");
   useEffect(() => {
     if (!inFlight) return;
     const t = setInterval(() => router.refresh(), 4000);
@@ -40,6 +40,13 @@ export function BookingActions({ booking: b }: { booking: Booking }) {
   if (b.status === "pending_payment") {
     return <p className="text-center text-sm text-muted">Confirming your payment… this page updates automatically.</p>;
   }
+  if (b.status === "processing") {
+    return (
+      <p className="text-center text-sm text-muted">
+        Payment received. We&apos;re getting your ticket from the operator… this page updates automatically.
+      </p>
+    );
+  }
   const c = b.cancellation;
   if (b.status !== "confirmed") return null;
   if (!c.cancellable) {
@@ -55,7 +62,7 @@ export function BookingActions({ booking: b }: { booking: Booking }) {
             {freeTable ? `Plans changed? Cancel free until ${until}.` : `Cancel until ${until} for a ${formatPaise(c.refund_paise)} refund.`}
           </p>
           <button type="button" onClick={() => setConfirming(true)} className="rounded-btn border border-danger px-4 py-2 font-medium text-danger">
-            {b.vertical === "restaurant" ? "Cancel reservation" : "Cancel booking"}
+            {b.vertical === "restaurant" ? "Cancel reservation" : b.vertical === "bus" ? "Cancel ticket" : "Cancel booking"}
           </button>
         </div>
       ) : (
@@ -65,7 +72,7 @@ export function BookingActions({ booking: b }: { booking: Booking }) {
           ) : (
           <p>
             Cancel and get <span className="font-semibold">{formatPaise(c.refund_paise)}</span> back to your original payment method in 5-7
-            working days? The convenience fee isn&apos;t refunded.
+            working days? {b.vertical === "bus" ? "The operator's cancellation charge and the convenience fee aren't refunded." : "The convenience fee isn't refunded."}
           </p>
           )}
           {error && <p role="alert" className="text-danger">{error}</p>}

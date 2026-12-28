@@ -338,7 +338,7 @@ FROM booking_items bi
 JOIN bookings b ON b.id = bi.booking_id
 JOIN users u    ON u.id = b.user_id
 LEFT JOIN ticket_types tt ON tt.id = bi.ticket_type_id
-WHERE b.target_id = @session_id AND b.partner_id = @partner_id AND b.status = 'confirmed'
+WHERE b.target_id = @session_id AND b.partner_id = @partner_id::uuid AND b.status = 'confirmed'
 ORDER BY b.code, bi.seat_label;
 
 -- ---------- banners ----------

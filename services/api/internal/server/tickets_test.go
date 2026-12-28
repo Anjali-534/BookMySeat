@@ -248,7 +248,7 @@ func TestNotificationsOutbox(t *testing.T) {
 	}
 	fake := &notify.Fake{Unregistered: map[string]bool{dead: true}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	d := notify.NewDispatcher(b.pool, fake, notify.LogSMS{Log: log}, log)
+	d := notify.NewDispatcher(b.pool, fake, notify.LogSMS{Log: log}, notify.LogEmail{Log: log}, log)
 	d.StillRelevant = b.svc.ReminderStillRelevant
 	ctx := context.Background()
 

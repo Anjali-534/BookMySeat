@@ -6,8 +6,9 @@
 // The worker's Dispatcher claims due rows and sends them:
 //   - push → Expo Push API (https://exp.host/--/api/v2/push/send) to every
 //     device the user registered via POST /me/devices
-//   - sms  → the dev logger (no SMS/WhatsApp provider yet)
-//   - email → the dev logger (no email provider yet)
+//   - sms  → MSG91 (SMS_PROVIDER=msg91: one DLT-registered template per
+//     message kind, see internal/messaging) or the dev logger (dev/test only)
+//   - email → Resend (EMAIL_PROVIDER=resend) or the dev logger (dev/test only)
 //
 // Partner-side messages (bank details changed) have no booking. Restaurant
 // alerts (new / cancelled / refunded reservation) go to the partner's owners
@@ -18,6 +19,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -46,6 +48,11 @@ const (
 	ChannelSMS   = "sms"
 	ChannelEmail = "email"
 )
+
+// SMSKinds are the kinds sent by SMS: each needs a DLT template on MSG91
+// (MSG91_SMS_TEMPLATES); the worker warns at start about missing ones.
+var SMSKinds = []string{KindConfirmed, KindCancelled, KindRefunded, KindReminder, KindBankChanged,
+	KindPartnerReservationNew, KindPartnerReservationCancelled, KindPartnerReservationRefunded}
 
 // Message is one notification to enqueue.
 type Message struct {
@@ -164,55 +171,99 @@ func (l LogPush) Send(_ context.Context, msgs []PushMessage) ([]PushTicket, erro
 	return out, nil
 }
 
-// SMSSender delivers text messages. Only the dev logger exists for now.
-type SMSSender interface {
-	SendText(ctx context.Context, phone, body string) error
+// SMS is one text message. Indian SMS must use a DLT-registered template,
+// so providers pick the template by Kind and fill it from Vars; Body is the
+// readable text (what the dev logger prints).
+type SMS struct {
+	Phone string // +91XXXXXXXXXX
+	Kind  string // notification kind, e.g. booking_confirmed
+	Body  string
+	Vars  map[string]string // title, body and the notification's data fields
 }
+
+// SMSSender delivers text messages: messaging.MSG91 in staging/prod, LogSMS
+// in dev/test (config refuses SMS_PROVIDER=log anywhere else).
+type SMSSender interface {
+	SendSMS(ctx context.Context, m SMS) error
+}
+
+// ErrPermanent marks a send error that retrying won't fix (e.g. no template
+// configured for the kind, an invalid number): the row is marked failed.
+type ErrPermanent struct{ Reason string }
+
+func (e ErrPermanent) Error() string { return e.Reason }
 
 type LogSMS struct{ Log *slog.Logger }
 
-func (l LogSMS) SendText(_ context.Context, phone, body string) error {
-	masked := phone
-	if len(phone) > 4 {
-		masked = "XXXXXX" + phone[len(phone)-4:]
-	}
-	l.Log.Info("DEV SMS/WhatsApp", "to", masked, "body", body)
+func (l LogSMS) SendSMS(_ context.Context, m SMS) error {
+	l.Log.Info("DEV SMS/WhatsApp", "to", MaskPhone(m.Phone), "kind", m.Kind, "body", m.Body)
 	return nil
 }
 
-// EmailSender delivers emails. Only the dev logger exists for now.
+// MaskPhone keeps the last 4 digits.
+func MaskPhone(phone string) string {
+	if len(phone) > 4 {
+		return "XXXXXX" + phone[len(phone)-4:]
+	}
+	return phone
+}
+
+// MaskEmail keeps the first character and the domain.
+func MaskEmail(to string) string {
+	if at := strings.IndexByte(to, '@'); at > 1 {
+		return to[:1] + strings.Repeat("*", at-1) + to[at:]
+	}
+	return to
+}
+
+// Email is one plain-text email. IdempotencyKey is stable across retries of
+// the same notification, so a provider that supports it never sends twice.
+type Email struct {
+	To             string
+	Subject        string
+	Body           string
+	IdempotencyKey string
+}
+
+// EmailSender delivers emails: messaging.Resend in staging/prod, LogEmail in
+// dev/test (config refuses EMAIL_PROVIDER=log anywhere else).
 type EmailSender interface {
-	SendEmail(ctx context.Context, to, subject, body string) error
+	SendEmail(ctx context.Context, m Email) error
 }
 
 type LogEmail struct{ Log *slog.Logger }
 
 // SendEmail logs the message with the address masked (first character and domain).
-func (l LogEmail) SendEmail(_ context.Context, to, subject, body string) error {
-	masked := to
-	if at := strings.IndexByte(to, '@'); at > 1 {
-		masked = to[:1] + strings.Repeat("*", at-1) + to[at:]
-	}
-	l.Log.Info("DEV email", "to", masked, "subject", subject, "body", body)
+func (l LogEmail) SendEmail(_ context.Context, m Email) error {
+	l.Log.Info("DEV email", "to", MaskEmail(m.To), "subject", m.Subject, "body", m.Body)
 	return nil
 }
 
 // ---------- dispatcher ----------
 
 type Dispatcher struct {
-	q    *db.Queries
-	push PushSender
-	sms  SMSSender
-	// Email sends the email channel; nil logs through the dev logger.
-	Email EmailSender
+	q     *db.Queries
+	push  PushSender
+	sms   SMSSender
+	email EmailSender
 	log   *slog.Logger
 	// StillRelevant can veto a message at send time (e.g. a reminder for a
 	// booking cancelled since). nil = always send.
 	StillRelevant func(ctx context.Context, n db.Notification) (bool, error)
 }
 
-func NewDispatcher(pool *pgxpool.Pool, push PushSender, sms SMSSender, log *slog.Logger) *Dispatcher {
-	return &Dispatcher{q: db.New(pool), push: push, sms: sms, log: log}
+func NewDispatcher(pool *pgxpool.Pool, push PushSender, sms SMSSender, email EmailSender, log *slog.Logger) *Dispatcher {
+	return &Dispatcher{q: db.New(pool), push: push, sms: sms, email: email, log: log}
+}
+
+// fail records a send error: permanent ones end the row, others retry.
+func (d *Dispatcher) fail(ctx context.Context, n db.Notification, err error) {
+	var p ErrPermanent
+	if errors.As(err, &p) {
+		d.finish(ctx, n.ID, "failed", p.Reason)
+		return
+	}
+	d.retry(ctx, n, err)
 }
 
 const maxAttempts = 6
@@ -258,8 +309,15 @@ func (d *Dispatcher) sendSMS(ctx context.Context, n db.Notification) {
 		d.finish(ctx, n.ID, "skipped", "no phone")
 		return
 	}
-	if err := d.sms.SendText(ctx, data["phone"], n.Title+": "+n.Body); err != nil {
-		d.retry(ctx, n, err)
+	vars := map[string]string{}
+	for k, v := range data {
+		if k != "phone" && k != "email" {
+			vars[k] = v
+		}
+	}
+	vars["title"], vars["body"] = n.Title, n.Body
+	if err := d.sms.SendSMS(ctx, SMS{Phone: data["phone"], Kind: n.Kind, Body: n.Title + ": " + n.Body, Vars: vars}); err != nil {
+		d.fail(ctx, n, err)
 		return
 	}
 	d.finish(ctx, n.ID, "sent", "")
@@ -272,12 +330,8 @@ func (d *Dispatcher) sendEmail(ctx context.Context, n db.Notification) {
 		d.finish(ctx, n.ID, "skipped", "no email address")
 		return
 	}
-	var sender EmailSender = LogEmail{Log: d.log}
-	if d.Email != nil {
-		sender = d.Email
-	}
-	if err := sender.SendEmail(ctx, data["email"], n.Title, n.Body); err != nil {
-		d.retry(ctx, n, err)
+	if err := d.email.SendEmail(ctx, Email{To: data["email"], Subject: n.Title, Body: n.Body, IdempotencyKey: fmt.Sprintf("notification-%d", n.ID)}); err != nil {
+		d.fail(ctx, n, err)
 		return
 	}
 	d.finish(ctx, n.ID, "sent", "")

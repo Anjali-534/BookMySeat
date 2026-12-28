@@ -42,7 +42,7 @@ type Booking struct {
 	Code               string     `json:"code"`
 	UserID             uuid.UUID  `json:"user_id"`
 	ShowID             *uuid.UUID `json:"show_id"`
-	PartnerID          uuid.UUID  `json:"partner_id"`
+	PartnerID          *uuid.UUID `json:"partner_id"`
 	Status             string     `json:"status"`
 	SeatCount          int32      `json:"seat_count"`
 	TicketAmountPaise  int64      `json:"ticket_amount_paise"`
@@ -67,6 +67,7 @@ type Booking struct {
 	Vertical           string     `json:"vertical"`
 	EventSessionID     *uuid.UUID `json:"event_session_id"`
 	RestaurantSlotID   *uuid.UUID `json:"restaurant_slot_id"`
+	TravelOrderID      *uuid.UUID `json:"travel_order_id"`
 	TargetID           uuid.UUID  `json:"target_id"`
 }
 
@@ -605,6 +606,97 @@ type TicketType struct {
 	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
+type TravelCall struct {
+	ID         int64      `json:"id"`
+	OrderID    *uuid.UUID `json:"order_id"`
+	Supplier   string     `json:"supplier"`
+	Op         string     `json:"op"`
+	Ref        *string    `json:"ref"`
+	Outcome    string     `json:"outcome"`
+	Error      *string    `json:"error"`
+	DurationMs int32      `json:"duration_ms"`
+	CreatedAt  time.Time  `json:"created_at"`
+}
+
+type TravelFeeSetting struct {
+	Vertical    string     `json:"vertical"`
+	FeeMode     string     `json:"fee_mode"`
+	AmountPaise int64      `json:"amount_paise"`
+	UpdatedBy   *uuid.UUID `json:"updated_by"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+type TravelOrder struct {
+	ID                      uuid.UUID       `json:"id"`
+	UserID                  uuid.UUID       `json:"user_id"`
+	Vertical                string          `json:"vertical"`
+	Supplier                string          `json:"supplier"`
+	Status                  string          `json:"status"`
+	TripID                  string          `json:"trip_id"`
+	BlockKey                string          `json:"block_key"`
+	BlockExpiresAt          time.Time       `json:"block_expires_at"`
+	TicketRef               *string         `json:"ticket_ref"`
+	Pnr                     *string         `json:"pnr"`
+	OperatorName            string          `json:"operator_name"`
+	OperatorEntityType      string          `json:"operator_entity_type"`
+	BusType                 string          `json:"bus_type"`
+	Origin                  string          `json:"origin"`
+	Destination             string          `json:"destination"`
+	DepartsAt               time.Time       `json:"departs_at"`
+	ArrivesAt               time.Time       `json:"arrives_at"`
+	BoardingPoint           json.RawMessage `json:"boarding_point"`
+	DroppingPoint           json.RawMessage `json:"dropping_point"`
+	CancellationPolicy      json.RawMessage `json:"cancellation_policy"`
+	FarePaise               int64           `json:"fare_paise"`
+	GstRateBps              int32           `json:"gst_rate_bps"`
+	GstPaise                int64           `json:"gst_paise"`
+	GstLiable               string          `json:"gst_liable"`
+	FeeMode                 string          `json:"fee_mode"`
+	FeePaise                int64           `json:"fee_paise"`
+	FeeGstPaise             int64           `json:"fee_gst_paise"`
+	SupplierNetPaise        int64           `json:"supplier_net_paise"`
+	ContactPhone            *string         `json:"contact_phone"`
+	ContactEmail            *string         `json:"contact_email"`
+	ConfirmAttempts         int32           `json:"confirm_attempts"`
+	StatusChecks            int32           `json:"status_checks"`
+	AttentionReason         *string         `json:"attention_reason"`
+	LastError               *string         `json:"last_error"`
+	ResolvedBy              *uuid.UUID      `json:"resolved_by"`
+	ResolutionNote          *string         `json:"resolution_note"`
+	CancellationChargePaise *int64          `json:"cancellation_charge_paise"`
+	RefundPaise             *int64          `json:"refund_paise"`
+	ConfirmedAt             *time.Time      `json:"confirmed_at"`
+	CancelledAt             *time.Time      `json:"cancelled_at"`
+	PiiPurgedAt             *time.Time      `json:"pii_purged_at"`
+	CreatedAt               time.Time       `json:"created_at"`
+	UpdatedAt               time.Time       `json:"updated_at"`
+}
+
+type TravelPassenger struct {
+	ID          uuid.UUID `json:"id"`
+	OrderID     uuid.UUID `json:"order_id"`
+	SeatID      string    `json:"seat_id"`
+	SeatLabel   string    `json:"seat_label"`
+	FarePaise   int64     `json:"fare_paise"`
+	Name        string    `json:"name"`
+	Age         int32     `json:"age"`
+	Gender      string    `json:"gender"`
+	IsPrimary   bool      `json:"is_primary"`
+	IDType      *string   `json:"id_type"`
+	IDNumberEnc []byte    `json:"id_number_enc"`
+	IDLast4     *string   `json:"id_last4"`
+}
+
+type TravelReconRun struct {
+	ID         int64           `json:"id"`
+	StartedAt  time.Time       `json:"started_at"`
+	FinishedAt *time.Time      `json:"finished_at"`
+	Checked    int32           `json:"checked"`
+	Changed    int32           `json:"changed"`
+	Errors     int32           `json:"errors"`
+	Notes      json.RawMessage `json:"notes"`
+}
+
 type User struct {
 	ID          uuid.UUID  `json:"id"`
 	Phone       string     `json:"phone"`
@@ -640,6 +732,18 @@ type Venue struct {
 	Capacity  *int32    `json:"capacity"`
 	Lat       *float64  `json:"lat"`
 	Lng       *float64  `json:"lng"`
+}
+
+type WalletLedger struct {
+	ID                   int64      `json:"id"`
+	Supplier             string     `json:"supplier"`
+	Kind                 string     `json:"kind"`
+	AmountPaise          int64      `json:"amount_paise"`
+	OrderID              *uuid.UUID `json:"order_id"`
+	SupplierBalancePaise *int64     `json:"supplier_balance_paise"`
+	Note                 string     `json:"note"`
+	CreatedBy            *uuid.UUID `json:"created_by"`
+	CreatedAt            time.Time  `json:"created_at"`
 }
 
 type WebhookEvent struct {

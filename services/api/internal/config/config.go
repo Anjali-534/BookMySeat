@@ -9,6 +9,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/mail"
+	"regexp"
 	"strings"
 	"time"
 
@@ -48,7 +50,20 @@ type Config struct {
 	OTPResendCooldown  time.Duration `env:"OTP_RESEND_COOLDOWN" envDefault:"30s"`
 	OTPMaxSendsPerHour int           `env:"OTP_MAX_SENDS_PER_HOUR" envDefault:"5"`
 
-	SMSProvider string `env:"SMS_PROVIDER" envDefault:"log"` // log | msg91 (later)
+	// SMS (OTP codes and notifications): log (dev/test on a local machine
+	// only: prints instead of sending) | msg91.
+	SMSProvider        string `env:"SMS_PROVIDER" envDefault:"log"`
+	MSG91AuthKey       string `env:"MSG91_AUTH_KEY"`
+	MSG91SenderID      string `env:"MSG91_SENDER_ID"`       // DLT header, 6 letters
+	MSG91OTPTemplateID string `env:"MSG91_OTP_TEMPLATE_ID"` // MSG91 OTP template (contains ##OTP##)
+	// "kind=templateId,..." one MSG91 template (linked to its DLT template)
+	// per notification kind, e.g. booking_confirmed=6650...,refund_processed=...
+	MSG91SMSTemplates string `env:"MSG91_SMS_TEMPLATES"`
+
+	// Email: log (dev/test on a local machine only) | resend.
+	EmailProvider string `env:"EMAIL_PROVIDER" envDefault:"log"`
+	ResendAPIKey  string `env:"RESEND_API_KEY"`
+	EmailFrom     string `env:"EMAIL_FROM"` // "BookMySeat <tickets@yourdomain>" (domain verified in Resend)
 
 	// Dev-only: enables POST /api/v1/dev/razorpay/simulate, which builds a
 	// Razorpay webhook, signs it with the webhook secret and feeds it to the
@@ -78,6 +93,29 @@ type Config struct {
 	// numbers. Required outside dev/test; in dev it's derived from JWT_SECRET
 	// when empty. Changing it makes stored KYC values unreadable.
 	KYCEncKey string `env:"KYC_ENC_KEY"`
+
+	// AES-256-GCM key (32 bytes, base64) for travellers' ID numbers (bus/
+	// flight passengers). Same rules as KYC_ENC_KEY.
+	TravelPIIKey string `env:"TRAVEL_PII_KEY"`
+
+	// Travel (Phase 3). FEATURE_BUS / FEATURE_FLIGHTS: "" = on in dev/test,
+	// off elsewhere; "true"/"false" to force. The tabs show "Coming soon" when off.
+	FeatureBus     string `env:"FEATURE_BUS"`
+	FeatureFlights string `env:"FEATURE_FLIGHTS"`
+	// Bus inventory supplier: mock (dev/test on a local machine only) |
+	// seatseller | tbo (Phase 3A.2, not built yet).
+	BusProvider string `env:"BUS_PROVIDER" envDefault:"mock"`
+	// Don't take a payment unless the supplier wallet keeps at least this much
+	// after the ticket (paise). Below it, admin gets a low-balance alert.
+	WalletMinBalancePaise int64 `env:"WALLET_MIN_BALANCE_PAISE" envDefault:"500000"`
+	// Bus fare GST. TODO(CA): rate and who pays it depend on the operator's
+	// legal entity (company / non-company) and the e-commerce operator rules.
+	// BUS_GST_LIABILITY maps entity type → liable party, e.g.
+	// "company=operator,non_company=platform,unknown=platform". Empty = not
+	// decided: the GST component is still computed and stored, liability is
+	// "undetermined" and nothing is shown on the ticket.
+	BusGSTRateBps   int    `env:"BUS_GST_RATE_BPS" envDefault:"500"`
+	BusGSTLiability string `env:"BUS_GST_LIABILITY"`
 
 	// Set by Railway on every deployment. Their presence means "not a local
 	// machine", so the dev/test fallbacks refuse to run.
@@ -117,10 +155,47 @@ func (c Config) KYCKey() []byte {
 	return sum[:]
 }
 
+// TravelKey returns the 32-byte AES-256 key for traveller ID numbers. In
+// dev/test without TRAVEL_PII_KEY it's derived from JWT_SECRET (a dev
+// fallback, see devFallbacks).
+func (c Config) TravelKey() []byte {
+	if b, err := base64.StdEncoding.DecodeString(c.TravelPIIKey); err == nil && len(b) == 32 {
+		return b
+	}
+	sum := sha256.Sum256([]byte("travel-pii-dev-key:" + c.JWTSecret))
+	return sum[:]
+}
+
+// BusEnabled / FlightsEnabled: the travel feature flags.
+func (c Config) BusEnabled() bool     { return c.flag(c.FeatureBus) }
+func (c Config) FlightsEnabled() bool { return c.flag(c.FeatureFlights) }
+
+func (c Config) flag(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "true", "1", "on":
+		return true
+	case "false", "0", "off":
+		return false
+	}
+	return c.IsDev() || c.AppEnv == "test"
+}
+
 // devFallbacks lists the dev/test conveniences this config turns on. Each is
 // only allowed on a local machine: see localOnly.
 func (c Config) devFallbacks() []string {
 	var f []string
+	if c.SMSProvider == "log" {
+		f = append(f, "SMS_PROVIDER=log")
+	}
+	if c.EmailProvider == "log" {
+		f = append(f, "EMAIL_PROVIDER=log")
+	}
+	if c.TravelPIIKey == "" {
+		f = append(f, "travel PII key derived from JWT_SECRET (TRAVEL_PII_KEY unset)")
+	}
+	if c.BusProvider == "mock" && c.BusEnabled() {
+		f = append(f, "BUS_PROVIDER=mock")
+	}
 	if c.PaymentProvider == "fake" {
 		f = append(f, "PAYMENT_PROVIDER=fake")
 	}
@@ -159,6 +234,73 @@ func (c Config) localOnly() string {
 		}
 	}
 	return ""
+}
+
+var senderIDRe = regexp.MustCompile(`^[A-Z]{6}$`)
+
+// ParseSMSTemplates parses MSG91_SMS_TEMPLATES ("kind=templateId,kind=templateId").
+func ParseSMSTemplates(s string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(part, "=")
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if !ok || k == "" || v == "" {
+			return nil, fmt.Errorf("MSG91_SMS_TEMPLATES: %q is not kind=templateId", part)
+		}
+		if _, dup := out[k]; dup {
+			return nil, fmt.Errorf("MSG91_SMS_TEMPLATES: %q appears twice", k)
+		}
+		out[k] = v
+	}
+	return out, nil
+}
+
+// GST liability for bus fares (BUS_GST_LIABILITY).
+const (
+	LiableOperator     = "operator"
+	LiablePlatform     = "platform"
+	LiableUndetermined = "undetermined"
+)
+
+// ParseGSTLiability parses "company=operator,non_company=platform,unknown=platform".
+// Empty = not decided (nil map). When set, all three entity types must be
+// mapped, so no case falls back to an assumption.
+func ParseGSTLiability(s string) (map[string]string, error) {
+	if strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
+	out := map[string]string{}
+	for _, part := range strings.Split(s, ",") {
+		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if !ok || (k != "company" && k != "non_company" && k != "unknown") || (v != LiableOperator && v != LiablePlatform) {
+			return nil, fmt.Errorf("BUS_GST_LIABILITY: %q must be company|non_company|unknown = operator|platform", part)
+		}
+		out[k] = v
+	}
+	if len(out) != 3 {
+		return nil, errors.New("BUS_GST_LIABILITY must map all of company, non_company and unknown")
+	}
+	return out, nil
+}
+
+// SeedAllowed is the guard for cmd/seed: demo data (a demo admin, a demo
+// partner with invented pre-approved KYC) may only go into a dev database on
+// this machine: APP_ENV set to exactly dev (unset is refused) and the
+// same local-host check as the dev fallbacks.
+func SeedAllowed(appEnv, databaseURL, railwayEnv, railwayProject string) error {
+	if appEnv != "dev" {
+		return fmt.Errorf("refusing to seed demo data: APP_ENV=%q (only dev)", appEnv)
+	}
+	c := Config{DatabaseURL: databaseURL, RailwayEnvironment: railwayEnv, RailwayProjectID: railwayProject}
+	if why := c.localOnly(); why != "" {
+		return fmt.Errorf("refusing to seed demo data: %s", why)
+	}
+	return nil
 }
 
 // FakeKeySecret signs fake Checkout responses in dev/test.
@@ -212,8 +354,68 @@ func (c Config) validate() error {
 	if strings.Contains(c.JWTSecret, "change-me") && !c.IsDev() && c.AppEnv != "test" {
 		errs = append(errs, errors.New("JWT_SECRET still has the placeholder value"))
 	}
-	if c.SMSProvider == "log" && (c.IsProd() || c.AppEnv == "staging") {
-		errs = append(errs, errors.New("SMS_PROVIDER=log is only allowed in dev/test"))
+	devOrTest := c.IsDev() || c.AppEnv == "test"
+	switch c.SMSProvider {
+	case "log":
+		if !devOrTest {
+			errs = append(errs, errors.New("SMS_PROVIDER=log (dev logger) is only allowed in dev/test"))
+		}
+	case "msg91":
+		if c.MSG91AuthKey == "" || c.MSG91OTPTemplateID == "" {
+			errs = append(errs, errors.New("SMS_PROVIDER=msg91 needs MSG91_AUTH_KEY and MSG91_OTP_TEMPLATE_ID"))
+		}
+		if !senderIDRe.MatchString(c.MSG91SenderID) {
+			errs = append(errs, errors.New("MSG91_SENDER_ID must be the 6-letter DLT header (A-Z)"))
+		}
+		if _, err := ParseSMSTemplates(c.MSG91SMSTemplates); err != nil {
+			errs = append(errs, err)
+		}
+	default:
+		errs = append(errs, fmt.Errorf("SMS_PROVIDER must be log|msg91, got %q", c.SMSProvider))
+	}
+	switch c.EmailProvider {
+	case "log":
+		if !devOrTest {
+			errs = append(errs, errors.New("EMAIL_PROVIDER=log (dev logger) is only allowed in dev/test"))
+		}
+	case "resend":
+		if c.ResendAPIKey == "" {
+			errs = append(errs, errors.New("EMAIL_PROVIDER=resend needs RESEND_API_KEY"))
+		}
+		if _, err := mail.ParseAddress(c.EmailFrom); err != nil {
+			errs = append(errs, errors.New("EMAIL_FROM must be an address like \"BookMySeat <tickets@yourdomain>\""))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("EMAIL_PROVIDER must be log|resend, got %q", c.EmailProvider))
+	}
+	if c.TravelPIIKey == "" && !devOrTest {
+		errs = append(errs, errors.New("TRAVEL_PII_KEY is required outside dev (32 random bytes, base64)"))
+	}
+	if c.TravelPIIKey != "" {
+		if b, err := base64.StdEncoding.DecodeString(c.TravelPIIKey); err != nil || len(b) != 32 {
+			errs = append(errs, errors.New("TRAVEL_PII_KEY must be exactly 32 bytes, base64-encoded"))
+		}
+	}
+	switch c.BusProvider {
+	case "mock":
+		if c.BusEnabled() && !devOrTest {
+			errs = append(errs, errors.New("BUS_PROVIDER=mock is only allowed in dev/test"))
+		}
+	case "seatseller", "tbo":
+		if c.BusEnabled() {
+			errs = append(errs, fmt.Errorf("BUS_PROVIDER=%s is not built yet (Phase 3A.2)", c.BusProvider))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("BUS_PROVIDER must be mock|seatseller|tbo, got %q", c.BusProvider))
+	}
+	if c.BusGSTRateBps < 0 || c.BusGSTRateBps > 4000 {
+		errs = append(errs, errors.New("BUS_GST_RATE_BPS must be 0-4000"))
+	}
+	if _, err := ParseGSTLiability(c.BusGSTLiability); err != nil {
+		errs = append(errs, err)
+	}
+	if c.WalletMinBalancePaise < 0 {
+		errs = append(errs, errors.New("WALLET_MIN_BALANCE_PAISE must be >= 0"))
 	}
 	if c.DevWebhookSim && !c.IsDev() {
 		errs = append(errs, errors.New("DEV_WEBHOOK_SIM may only be enabled when APP_ENV=dev"))

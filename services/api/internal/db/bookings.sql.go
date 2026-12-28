@@ -80,7 +80,7 @@ WITH item_tickets AS (
 UPDATE bookings SET status = 'cancelled', ticket_status = CASE WHEN bookings.ticket_status = 'none' THEN 'none' ELSE 'void' END,
     cancelled_at = now(), cancel_reason = $1, updated_at = now()
 WHERE bookings.id = $2
-RETURNING id, code, user_id, show_id, partner_id, status, seat_count, ticket_amount_paise, ticket_gst_paise, fee_paise, fee_gst_paise, total_paise, commission_paise, commission_gst_paise, tcs_paise, tds_paise, partner_net_paise, hold_expires_at, confirmed_at, cancelled_at, cancel_reason, checked_in_at, checked_in_by, created_at, updated_at, ticket_status, vertical, event_session_id, restaurant_slot_id, target_id
+RETURNING id, code, user_id, show_id, partner_id, status, seat_count, ticket_amount_paise, ticket_gst_paise, fee_paise, fee_gst_paise, total_paise, commission_paise, commission_gst_paise, tcs_paise, tds_paise, partner_net_paise, hold_expires_at, confirmed_at, cancelled_at, cancel_reason, checked_in_at, checked_in_by, created_at, updated_at, ticket_status, vertical, event_session_id, restaurant_slot_id, travel_order_id, target_id
 `
 
 type CancelBookingParams struct {
@@ -122,6 +122,7 @@ func (q *Queries) CancelBooking(ctx context.Context, arg CancelBookingParams) (B
 		&i.Vertical,
 		&i.EventSessionID,
 		&i.RestaurantSlotID,
+		&i.TravelOrderID,
 		&i.TargetID,
 	)
 	return i, err
@@ -132,7 +133,7 @@ WITH t AS (
     UPDATE booking_items bi SET ticket_status = 'used', checked_in_at = now(), checked_in_by = $1
     FROM bookings b
     WHERE bi.booking_id = $2 AND bi.id = ANY($3::uuid[]) AND bi.ticket_status = 'valid'
-      AND b.id = bi.booking_id AND b.partner_id = $4
+      AND b.id = bi.booking_id AND b.partner_id = $4::uuid
     RETURNING bi.seat_label, bi.checked_in_at
 ), bk AS (
     UPDATE bookings SET checked_in_at = COALESCE(checked_in_at, now()), checked_in_by = COALESCE(checked_in_by, $1), updated_at = now()
@@ -186,7 +187,7 @@ const checkInTicket = `-- name: CheckInTicket :one
 WITH t AS (
     UPDATE booking_items bi SET ticket_status = 'used', checked_in_at = now(), checked_in_by = $1
     FROM bookings b
-    WHERE bi.id = $2 AND bi.ticket_status = 'valid' AND b.id = bi.booking_id AND b.partner_id = $3
+    WHERE bi.id = $2 AND bi.ticket_status = 'valid' AND b.id = bi.booking_id AND b.partner_id = $3::uuid
     RETURNING bi.booking_id, bi.checked_in_at
 ), bk AS (
     UPDATE bookings SET checked_in_at = COALESCE(bookings.checked_in_at, t.checked_in_at),
@@ -220,7 +221,7 @@ UPDATE bookings SET status = 'confirmed', ticket_status = 'valid', confirmed_at 
     commission_paise = $1, commission_gst_paise = $2,
     tcs_paise = $3, tds_paise = $4, partner_net_paise = $5
 WHERE bookings.id = $6
-RETURNING id, code, user_id, show_id, partner_id, status, seat_count, ticket_amount_paise, ticket_gst_paise, fee_paise, fee_gst_paise, total_paise, commission_paise, commission_gst_paise, tcs_paise, tds_paise, partner_net_paise, hold_expires_at, confirmed_at, cancelled_at, cancel_reason, checked_in_at, checked_in_by, created_at, updated_at, ticket_status, vertical, event_session_id, restaurant_slot_id, target_id
+RETURNING id, code, user_id, show_id, partner_id, status, seat_count, ticket_amount_paise, ticket_gst_paise, fee_paise, fee_gst_paise, total_paise, commission_paise, commission_gst_paise, tcs_paise, tds_paise, partner_net_paise, hold_expires_at, confirmed_at, cancelled_at, cancel_reason, checked_in_at, checked_in_by, created_at, updated_at, ticket_status, vertical, event_session_id, restaurant_slot_id, travel_order_id, target_id
 `
 
 type ConfirmBookingParams struct {
@@ -273,6 +274,7 @@ func (q *Queries) ConfirmBooking(ctx context.Context, arg ConfirmBookingParams) 
 		&i.Vertical,
 		&i.EventSessionID,
 		&i.RestaurantSlotID,
+		&i.TravelOrderID,
 		&i.TargetID,
 	)
 	return i, err
@@ -428,7 +430,7 @@ func (q *Queries) FreeSeatsForBookings(ctx context.Context, bookingIds []uuid.UU
 }
 
 const getBookingByCodeAdmin = `-- name: GetBookingByCodeAdmin :one
-SELECT b.id, b.code, b.user_id, b.show_id, b.partner_id, b.status, b.seat_count, b.ticket_amount_paise, b.ticket_gst_paise, b.fee_paise, b.fee_gst_paise, b.total_paise, b.commission_paise, b.commission_gst_paise, b.tcs_paise, b.tds_paise, b.partner_net_paise, b.hold_expires_at, b.confirmed_at, b.cancelled_at, b.cancel_reason, b.checked_in_at, b.checked_in_by, b.created_at, b.updated_at, b.ticket_status, b.vertical, b.event_session_id, b.restaurant_slot_id, b.target_id, u.phone AS user_phone, t.title AS movie_title, t.starts_at, t.venue_name
+SELECT b.id, b.code, b.user_id, b.show_id, b.partner_id, b.status, b.seat_count, b.ticket_amount_paise, b.ticket_gst_paise, b.fee_paise, b.fee_gst_paise, b.total_paise, b.commission_paise, b.commission_gst_paise, b.tcs_paise, b.tds_paise, b.partner_net_paise, b.hold_expires_at, b.confirmed_at, b.cancelled_at, b.cancel_reason, b.checked_in_at, b.checked_in_by, b.created_at, b.updated_at, b.ticket_status, b.vertical, b.event_session_id, b.restaurant_slot_id, b.travel_order_id, b.target_id, u.phone AS user_phone, t.title AS movie_title, t.starts_at, t.venue_name
 FROM bookings b
 JOIN users u ON u.id = b.user_id
 JOIN booking_targets t ON t.target_id = b.target_id AND t.vertical = b.vertical
@@ -440,7 +442,7 @@ type GetBookingByCodeAdminRow struct {
 	Code               string     `json:"code"`
 	UserID             uuid.UUID  `json:"user_id"`
 	ShowID             *uuid.UUID `json:"show_id"`
-	PartnerID          uuid.UUID  `json:"partner_id"`
+	PartnerID          *uuid.UUID `json:"partner_id"`
 	Status             string     `json:"status"`
 	SeatCount          int32      `json:"seat_count"`
 	TicketAmountPaise  int64      `json:"ticket_amount_paise"`
@@ -465,6 +467,7 @@ type GetBookingByCodeAdminRow struct {
 	Vertical           string     `json:"vertical"`
 	EventSessionID     *uuid.UUID `json:"event_session_id"`
 	RestaurantSlotID   *uuid.UUID `json:"restaurant_slot_id"`
+	TravelOrderID      *uuid.UUID `json:"travel_order_id"`
 	TargetID           uuid.UUID  `json:"target_id"`
 	UserPhone          string     `json:"user_phone"`
 	MovieTitle         string     `json:"movie_title"`
@@ -505,6 +508,7 @@ func (q *Queries) GetBookingByCodeAdmin(ctx context.Context, code string) (GetBo
 		&i.Vertical,
 		&i.EventSessionID,
 		&i.RestaurantSlotID,
+		&i.TravelOrderID,
 		&i.TargetID,
 		&i.UserPhone,
 		&i.MovieTitle,
@@ -521,7 +525,7 @@ SELECT b.id, b.code, b.vertical, b.status, b.ticket_status, b.seat_count, b.chec
        (SELECT string_agg(bi.seat_label, ', ' ORDER BY bi.seat_label) FROM booking_items bi WHERE bi.booking_id = b.id)::text AS seats
 FROM bookings b
 JOIN booking_targets t ON t.target_id = b.target_id AND t.vertical = b.vertical
-WHERE b.partner_id = $1
+WHERE b.partner_id = $1::uuid
   AND (b.id = $2::uuid OR b.code = $3::text)
 `
 
@@ -574,7 +578,7 @@ func (q *Queries) GetBookingForCheckin(ctx context.Context, arg GetBookingForChe
 
 const getBookingForUpdate = `-- name: GetBookingForUpdate :one
 
-SELECT id, code, user_id, show_id, partner_id, status, seat_count, ticket_amount_paise, ticket_gst_paise, fee_paise, fee_gst_paise, total_paise, commission_paise, commission_gst_paise, tcs_paise, tds_paise, partner_net_paise, hold_expires_at, confirmed_at, cancelled_at, cancel_reason, checked_in_at, checked_in_by, created_at, updated_at, ticket_status, vertical, event_session_id, restaurant_slot_id, target_id FROM bookings WHERE id = $1 FOR UPDATE
+SELECT id, code, user_id, show_id, partner_id, status, seat_count, ticket_amount_paise, ticket_gst_paise, fee_paise, fee_gst_paise, total_paise, commission_paise, commission_gst_paise, tcs_paise, tds_paise, partner_net_paise, hold_expires_at, confirmed_at, cancelled_at, cancel_reason, checked_in_at, checked_in_by, created_at, updated_at, ticket_status, vertical, event_session_id, restaurant_slot_id, travel_order_id, target_id FROM bookings WHERE id = $1 FOR UPDATE
 `
 
 // ---------- confirmation ----------
@@ -611,6 +615,7 @@ func (q *Queries) GetBookingForUpdate(ctx context.Context, id uuid.UUID) (Bookin
 		&i.Vertical,
 		&i.EventSessionID,
 		&i.RestaurantSlotID,
+		&i.TravelOrderID,
 		&i.TargetID,
 	)
 	return i, err
@@ -618,7 +623,7 @@ func (q *Queries) GetBookingForUpdate(ctx context.Context, id uuid.UUID) (Bookin
 
 const getBookingForUser = `-- name: GetBookingForUser :one
 
-SELECT b.id, b.code, b.user_id, b.show_id, b.partner_id, b.status, b.seat_count, b.ticket_amount_paise, b.ticket_gst_paise, b.fee_paise, b.fee_gst_paise, b.total_paise, b.commission_paise, b.commission_gst_paise, b.tcs_paise, b.tds_paise, b.partner_net_paise, b.hold_expires_at, b.confirmed_at, b.cancelled_at, b.cancel_reason, b.checked_in_at, b.checked_in_by, b.created_at, b.updated_at, b.ticket_status, b.vertical, b.event_session_id, b.restaurant_slot_id, b.target_id, t.starts_at, t.ends_at, t.language, t.format, t.status AS target_status,
+SELECT b.id, b.code, b.user_id, b.show_id, b.partner_id, b.status, b.seat_count, b.ticket_amount_paise, b.ticket_gst_paise, b.fee_paise, b.fee_gst_paise, b.total_paise, b.commission_paise, b.commission_gst_paise, b.tcs_paise, b.tds_paise, b.partner_net_paise, b.hold_expires_at, b.confirmed_at, b.cancelled_at, b.cancel_reason, b.checked_in_at, b.checked_in_by, b.created_at, b.updated_at, b.ticket_status, b.vertical, b.event_session_id, b.restaurant_slot_id, b.travel_order_id, b.target_id, t.starts_at, t.ends_at, t.language, t.format, t.status AS target_status,
        t.title, t.slug, t.poster_url, t.rating,
        t.venue_id, t.venue_name, t.venue_address, t.hall_name
 FROM bookings b
@@ -636,7 +641,7 @@ type GetBookingForUserRow struct {
 	Code               string     `json:"code"`
 	UserID             uuid.UUID  `json:"user_id"`
 	ShowID             *uuid.UUID `json:"show_id"`
-	PartnerID          uuid.UUID  `json:"partner_id"`
+	PartnerID          *uuid.UUID `json:"partner_id"`
 	Status             string     `json:"status"`
 	SeatCount          int32      `json:"seat_count"`
 	TicketAmountPaise  int64      `json:"ticket_amount_paise"`
@@ -661,6 +666,7 @@ type GetBookingForUserRow struct {
 	Vertical           string     `json:"vertical"`
 	EventSessionID     *uuid.UUID `json:"event_session_id"`
 	RestaurantSlotID   *uuid.UUID `json:"restaurant_slot_id"`
+	TravelOrderID      *uuid.UUID `json:"travel_order_id"`
 	TargetID           uuid.UUID  `json:"target_id"`
 	StartsAt           time.Time  `json:"starts_at"`
 	EndsAt             time.Time  `json:"ends_at"`
@@ -711,6 +717,7 @@ func (q *Queries) GetBookingForUser(ctx context.Context, arg GetBookingForUserPa
 		&i.Vertical,
 		&i.EventSessionID,
 		&i.RestaurantSlotID,
+		&i.TravelOrderID,
 		&i.TargetID,
 		&i.StartsAt,
 		&i.EndsAt,
@@ -730,7 +737,7 @@ func (q *Queries) GetBookingForUser(ctx context.Context, arg GetBookingForUserPa
 }
 
 const getBookingNotifyInfo = `-- name: GetBookingNotifyInfo :one
-SELECT b.id, b.code, b.vertical, b.user_id, b.status, b.ticket_status, b.seat_count, t.starts_at, t.ends_at,
+SELECT b.id, b.code, b.vertical, b.user_id, b.status, b.ticket_status, b.seat_count, b.travel_order_id, t.starts_at, t.ends_at,
        t.title, t.venue_name, t.venue_address, t.hall_name, u.phone AS user_phone,
        (SELECT string_agg(bi.seat_label, ', ' ORDER BY bi.seat_label) FROM booking_items bi WHERE bi.booking_id = b.id)::text AS seats
 FROM bookings b
@@ -740,21 +747,22 @@ WHERE b.id = $1
 `
 
 type GetBookingNotifyInfoRow struct {
-	ID           uuid.UUID `json:"id"`
-	Code         string    `json:"code"`
-	Vertical     string    `json:"vertical"`
-	UserID       uuid.UUID `json:"user_id"`
-	Status       string    `json:"status"`
-	TicketStatus string    `json:"ticket_status"`
-	SeatCount    int32     `json:"seat_count"`
-	StartsAt     time.Time `json:"starts_at"`
-	EndsAt       time.Time `json:"ends_at"`
-	Title        string    `json:"title"`
-	VenueName    string    `json:"venue_name"`
-	VenueAddress string    `json:"venue_address"`
-	HallName     string    `json:"hall_name"`
-	UserPhone    string    `json:"user_phone"`
-	Seats        string    `json:"seats"`
+	ID            uuid.UUID  `json:"id"`
+	Code          string     `json:"code"`
+	Vertical      string     `json:"vertical"`
+	UserID        uuid.UUID  `json:"user_id"`
+	Status        string     `json:"status"`
+	TicketStatus  string     `json:"ticket_status"`
+	SeatCount     int32      `json:"seat_count"`
+	TravelOrderID *uuid.UUID `json:"travel_order_id"`
+	StartsAt      time.Time  `json:"starts_at"`
+	EndsAt        time.Time  `json:"ends_at"`
+	Title         string     `json:"title"`
+	VenueName     string     `json:"venue_name"`
+	VenueAddress  string     `json:"venue_address"`
+	HallName      string     `json:"hall_name"`
+	UserPhone     string     `json:"user_phone"`
+	Seats         string     `json:"seats"`
 }
 
 func (q *Queries) GetBookingNotifyInfo(ctx context.Context, id uuid.UUID) (GetBookingNotifyInfoRow, error) {
@@ -768,6 +776,7 @@ func (q *Queries) GetBookingNotifyInfo(ctx context.Context, id uuid.UUID) (GetBo
 		&i.Status,
 		&i.TicketStatus,
 		&i.SeatCount,
+		&i.TravelOrderID,
 		&i.StartsAt,
 		&i.EndsAt,
 		&i.Title,
@@ -923,7 +932,7 @@ type GetTicketForCheckinRow struct {
 	Code          string     `json:"code"`
 	Vertical      string     `json:"vertical"`
 	BookingStatus string     `json:"booking_status"`
-	PartnerID     uuid.UUID  `json:"partner_id"`
+	PartnerID     *uuid.UUID `json:"partner_id"`
 	StartsAt      time.Time  `json:"starts_at"`
 	EndsAt        time.Time  `json:"ends_at"`
 	Title         string     `json:"title"`
@@ -1066,11 +1075,11 @@ func (q *Queries) HoldSeats(ctx context.Context, arg HoldSeatsParams) ([]uuid.UU
 }
 
 const insertBooking = `-- name: InsertBooking :one
-INSERT INTO bookings (code, user_id, vertical, show_id, event_session_id, restaurant_slot_id, partner_id, seat_count,
+INSERT INTO bookings (code, user_id, vertical, show_id, event_session_id, restaurant_slot_id, travel_order_id, partner_id, seat_count,
                       ticket_amount_paise, ticket_gst_paise, fee_paise, fee_gst_paise, total_paise, hold_expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-        $9, $10, $11, $12, $13, $14)
-RETURNING id, code, user_id, show_id, partner_id, status, seat_count, ticket_amount_paise, ticket_gst_paise, fee_paise, fee_gst_paise, total_paise, commission_paise, commission_gst_paise, tcs_paise, tds_paise, partner_net_paise, hold_expires_at, confirmed_at, cancelled_at, cancel_reason, checked_in_at, checked_in_by, created_at, updated_at, ticket_status, vertical, event_session_id, restaurant_slot_id, target_id
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+        $10, $11, $12, $13, $14, $15)
+RETURNING id, code, user_id, show_id, partner_id, status, seat_count, ticket_amount_paise, ticket_gst_paise, fee_paise, fee_gst_paise, total_paise, commission_paise, commission_gst_paise, tcs_paise, tds_paise, partner_net_paise, hold_expires_at, confirmed_at, cancelled_at, cancel_reason, checked_in_at, checked_in_by, created_at, updated_at, ticket_status, vertical, event_session_id, restaurant_slot_id, travel_order_id, target_id
 `
 
 type InsertBookingParams struct {
@@ -1080,7 +1089,8 @@ type InsertBookingParams struct {
 	ShowID            *uuid.UUID `json:"show_id"`
 	EventSessionID    *uuid.UUID `json:"event_session_id"`
 	RestaurantSlotID  *uuid.UUID `json:"restaurant_slot_id"`
-	PartnerID         uuid.UUID  `json:"partner_id"`
+	TravelOrderID     *uuid.UUID `json:"travel_order_id"`
+	PartnerID         *uuid.UUID `json:"partner_id"`
 	SeatCount         int32      `json:"seat_count"`
 	TicketAmountPaise int64      `json:"ticket_amount_paise"`
 	TicketGstPaise    int64      `json:"ticket_gst_paise"`
@@ -1098,6 +1108,7 @@ func (q *Queries) InsertBooking(ctx context.Context, arg InsertBookingParams) (B
 		arg.ShowID,
 		arg.EventSessionID,
 		arg.RestaurantSlotID,
+		arg.TravelOrderID,
 		arg.PartnerID,
 		arg.SeatCount,
 		arg.TicketAmountPaise,
@@ -1138,6 +1149,7 @@ func (q *Queries) InsertBooking(ctx context.Context, arg InsertBookingParams) (B
 		&i.Vertical,
 		&i.EventSessionID,
 		&i.RestaurantSlotID,
+		&i.TravelOrderID,
 		&i.TargetID,
 	)
 	return i, err
@@ -1293,7 +1305,7 @@ SELECT b.id, b.code, b.vertical, b.status, b.seat_count, b.total_paise, b.create
        (SELECT string_agg(bi.seat_label, ', ' ORDER BY bi.seat_label) FROM booking_items bi WHERE bi.booking_id = b.id)::text AS seats
 FROM bookings b
 JOIN booking_targets t ON t.target_id = b.target_id AND t.vertical = b.vertical
-WHERE b.user_id = $1 AND b.status IN ('confirmed', 'cancelled', 'pending_payment')
+WHERE b.user_id = $1 AND b.status IN ('confirmed', 'cancelled', 'pending_payment', 'processing')
 ORDER BY b.created_at DESC
 LIMIT 100
 `
@@ -1316,7 +1328,7 @@ type ListUserBookingsRow struct {
 	Seats         string    `json:"seats"`
 }
 
-// Every vertical together (movies, events, restaurant tables), newest first.
+// Every vertical together (movies, events, restaurant tables, bus), newest first.
 func (q *Queries) ListUserBookings(ctx context.Context, userID uuid.UUID) ([]ListUserBookingsRow, error) {
 	rows, err := q.db.Query(ctx, listUserBookings, userID)
 	if err != nil {

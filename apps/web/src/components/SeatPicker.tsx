@@ -284,6 +284,7 @@ export function CheckoutPanel({
   const [error, setError] = useState<string | null>(null);
   const isFake = checkout.provider === "fake";
   const isTable = b.vertical === "restaurant";
+  const isBus = b.vertical === "bus";
 
   useEffect(() => {
     const t = setInterval(() => setLeft(secondsLeft(b.hold_expires_at)), 1000);
@@ -327,7 +328,7 @@ export function CheckoutPanel({
     setBusy(true);
     await browserApi.POST("/api/v1/dev/razorpay/simulate", { body: { booking_id: b.id, event: "payment.failed" } });
     setBusy(false);
-    setError(`Payment failed (simulated). ${isTable ? "Your table is" : "Your tickets are"} still held; you can try again.`);
+    setError(`Payment failed (simulated). ${isTable ? "Your table is" : isBus ? "Your seats are" : "Your tickets are"} still held; you can try again.`);
   }
 
   const expired = left <= 0;
@@ -346,7 +347,16 @@ export function CheckoutPanel({
         </p>
       )}
       <dl className="space-y-1.5 text-sm">
-        <Row k={isTable ? `Deposit (${b.seat_count} ${b.seat_count === 1 ? "guest" : "guests"})` : `Tickets (${b.seat_count})`} v={formatPaise(b.ticket_amount_paise)} />
+        <Row
+          k={
+            isTable
+              ? `Deposit (${b.seat_count} ${b.seat_count === 1 ? "guest" : "guests"})`
+              : isBus
+                ? `Bus fare (${b.seat_count} ${b.seat_count === 1 ? "seat" : "seats"})`
+                : `Tickets (${b.seat_count})`
+          }
+          v={formatPaise(b.ticket_amount_paise)}
+        />
         <Row k="Convenience fee" v={formatPaise(b.fee_paise)} />
         <Row k="GST on fee (18%)" v={formatPaise(b.fee_gst_paise)} />
         <div className="border-t border-line pt-2">
@@ -356,7 +366,9 @@ export function CheckoutPanel({
       <p className="text-xs text-muted">
         {isTable
           ? "The deposit includes GST and is deducted from your bill at the restaurant. The convenience fee isn’t refunded if you cancel."
-          : "Ticket prices include GST. The convenience fee isn’t refunded if you cancel."}
+          : isBus
+            ? `The fare includes GST, as the operator charges it. ${b.bus?.fee.note ?? ""}`
+            : "Ticket prices include GST. The convenience fee isn’t refunded if you cancel."}
       </p>
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       <button

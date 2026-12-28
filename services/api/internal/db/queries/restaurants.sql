@@ -198,7 +198,7 @@ FROM reservations r
 JOIN bookings b          ON b.id = r.booking_id
 JOIN restaurant_slots rs ON rs.id = r.slot_id
 JOIN users u             ON u.id = b.user_id
-WHERE r.restaurant_id = @restaurant_id AND b.partner_id = @partner_id
+WHERE r.restaurant_id = @restaurant_id AND b.partner_id = @partner_id::uuid
   AND b.status IN ('confirmed', 'cancelled')
   AND rs.starts_at >= @from_ts AND rs.starts_at < @to_ts
 ORDER BY rs.starts_at, b.created_at;
@@ -221,7 +221,7 @@ SELECT r.*, b.status AS booking_status, b.ticket_status, b.code, rs.starts_at, r
 FROM reservations r
 JOIN bookings b          ON b.id = r.booking_id
 JOIN restaurant_slots rs ON rs.id = r.slot_id
-WHERE r.booking_id = @booking_id AND b.partner_id = @partner_id
+WHERE r.booking_id = @booking_id AND b.partner_id = @partner_id::uuid
 FOR UPDATE OF r;
 
 -- name: SetReservationStatus :exec

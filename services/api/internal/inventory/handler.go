@@ -569,7 +569,7 @@ func (h *Handler) checkInTicket(c *gin.Context, token string, gateVenue *uuid.UU
 		httpx.Internal(c, err)
 		return
 	}
-	if t.PartnerID != pid {
+	if t.PartnerID == nil || *t.PartnerID != pid {
 		// Another partner's ticket: say so, but reveal nothing about it.
 		scan(c, ScanWrongVenue, "This ticket is for a different venue", nil)
 		return

@@ -3,7 +3,7 @@ import { router } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { brand } from "@bookmyseat/brand";
-import { apiErrorMessage, formatDateOnly, HOME_VERTICALS, type Movie } from "@bookmyseat/types";
+import { apiErrorMessage, formatDateOnly, HOME_VERTICALS, verticalReady, type Features, type Movie } from "@bookmyseat/types";
 import { Chip, EventsHome } from "@/components/EventsHome";
 import { Poster } from "@/components/Poster";
 import { RestaurantsHome } from "@/components/RestaurantsHome";
@@ -19,6 +19,12 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [vertical, setVertical] = useState<"movies" | "events" | "restaurants">("movies");
+  const [features, setFeatures] = useState<Features | null>(null);
+
+  // Bus / Flights tabs are behind feature flags (off by default in production).
+  useEffect(() => {
+    api.GET("/api/v1/features").then(({ data }) => setFeatures(data ?? null)).catch(() => setFeatures(null));
+  }, []);
 
   const load = useCallback(async () => {
     if (!city) return;
@@ -70,6 +76,8 @@ export default function Home() {
           {HOME_VERTICALS.map((v) =>
             v.ready ? (
               <Chip key={v.key} label={v.label} active={vertical === v.key} onPress={() => setVertical(v.key)} />
+            ) : v.key === "bus" && verticalReady(v, features) ? (
+              <Chip key={v.key} label={v.label} active={false} onPress={() => router.push("/bus")} />
             ) : (
               <View
                 key={v.key}

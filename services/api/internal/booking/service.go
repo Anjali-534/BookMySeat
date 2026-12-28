@@ -74,6 +74,7 @@ type Config struct {
 	KeySecret          string // verifies Checkout signatures
 	TDSBase            pricing.TDSBase
 	Signer             *tickets.Signer // signs ticket QR tokens
+	Bus                *BusConfig      // nil: bus booking off
 }
 
 type Service struct {
@@ -259,7 +260,7 @@ func (s *Service) hold(ctx context.Context, userID uuid.UUID, prepare func(conte
 			}
 			quote = pricing.QuoteLines(lines, plan.target.Fee)
 			params := db.InsertBookingParams{
-				Code: NewCode(), UserID: userID, Vertical: plan.target.Vertical, PartnerID: plan.target.PartnerID,
+				Code: NewCode(), UserID: userID, Vertical: plan.target.Vertical, PartnerID: &plan.target.PartnerID,
 				SeatCount: int32(len(plan.items)), TicketAmountPaise: quote.TicketAmount, TicketGstPaise: quote.TicketGST,
 				FeePaise: quote.Fee, FeeGstPaise: quote.FeeGST, TotalPaise: quote.Total,
 				HoldExpiresAt: s.now().Add(s.cfg.HoldTTL),
@@ -335,10 +336,20 @@ func (s *Service) hold(ctx context.Context, userID uuid.UUID, prepare func(conte
 		return &HoldResult{Booking: bk, Quote: quote}, nil
 	}
 
-	order, err := s.gw.CreateOrder(ctx, quote.Total, bk.Code, map[string]string{"booking_id": bk.ID.String(), "booking_code": bk.Code})
+	co, err := s.createOrder(ctx, userID, bk, quote.Total, checkoutDescription(plan, bk.Code))
+	if err != nil {
+		return nil, err
+	}
+	return &HoldResult{Booking: bk, Quote: quote, Checkout: *co}, nil
+}
+
+// createOrder creates the payment order for a pending booking; if that
+// fails the hold is released.
+func (s *Service) createOrder(ctx context.Context, userID uuid.UUID, bk db.Booking, total int64, desc string) (*Checkout, error) {
+	order, err := s.gw.CreateOrder(ctx, total, bk.Code, map[string]string{"booking_id": bk.ID.String(), "booking_code": bk.Code})
 	if err == nil {
 		_, err = s.q.InsertPayment(ctx, db.InsertPaymentParams{
-			BookingID: bk.ID, Provider: s.gw.Name(), ProviderOrderID: order.ID, AmountPaise: quote.Total,
+			BookingID: bk.ID, Provider: s.gw.Name(), ProviderOrderID: order.ID, AmountPaise: total,
 		})
 	}
 	if err != nil {
@@ -346,10 +357,10 @@ func (s *Service) hold(ctx context.Context, userID uuid.UUID, prepare func(conte
 		_ = s.Release(context.WithoutCancel(ctx), userID, bk.ID)
 		return nil, errf(http.StatusBadGateway, "payment_unavailable", "Payments are temporarily unavailable. Please try again.")
 	}
-	return &HoldResult{Booking: bk, Quote: quote, Checkout: Checkout{
-		Provider: s.gw.Name(), KeyID: s.gw.KeyID(), OrderID: order.ID, AmountPaise: quote.Total, Currency: "INR",
-		Name: brand.Get().Name, Description: checkoutDescription(plan, bk.Code),
-	}}, nil
+	return &Checkout{
+		Provider: s.gw.Name(), KeyID: s.gw.KeyID(), OrderID: order.ID, AmountPaise: total, Currency: "INR",
+		Name: brand.Get().Name, Description: desc,
+	}, nil
 }
 
 func checkoutDescription(p holdPlan, code string) string {
@@ -395,6 +406,9 @@ func (s *Service) releasePending(ctx context.Context, q *db.Queries, bookingID u
 		return nil, err
 	}
 	if err := coverAdjust(ctx, q, []uuid.UUID{bookingID}, releaseCovers(q), nil); err != nil {
+		return nil, err
+	}
+	if err := q.ExpireTravelOrdersForBookings(ctx, []uuid.UUID{bookingID}); err != nil {
 		return nil, err
 	}
 	return freed(rows), q.SetBookingReleased(ctx, bookingID)
@@ -563,6 +577,9 @@ func (s *Service) ApplyCapturedPayment(ctx context.Context, orderID, paymentID s
 			ch = c
 			return err
 		}
+		if b.Vertical == VerticalBus {
+			return s.busPaid(ctx, q, b, orderID, paymentID, amount)
+		}
 		status, startsAt, err := s.targetState(ctx, q, b)
 		if err != nil {
 			return err
@@ -667,7 +684,10 @@ func (s *Service) take(ctx context.Context, tx pgx.Tx, b db.Booking) ([]uuid.UUI
 // confirm fixes the partner settlement lines and, with Route on, queues the
 // on-hold transfer.
 func (s *Service) confirm(ctx context.Context, q *db.Queries, b db.Booking) error {
-	terms, err := q.GetPartnerTerms(ctx, b.PartnerID)
+	if b.PartnerID == nil {
+		return fmt.Errorf("booking %s has no partner", b.ID)
+	}
+	terms, err := q.GetPartnerTerms(ctx, *b.PartnerID)
 	if err != nil {
 		return err
 	}
@@ -686,7 +706,7 @@ func (s *Service) confirm(ctx context.Context, q *db.Queries, b db.Booking) erro
 	}
 	if s.cfg.RouteEnabled && terms.RazorpayAccountID != nil && *terms.RazorpayAccountID != "" && lines.Net > 0 {
 		n, err := q.InsertRouteTransfer(ctx, db.InsertRouteTransferParams{
-			BookingID: b.ID, PartnerID: b.PartnerID, ShowID: b.ShowID, EventSessionID: b.EventSessionID, RestaurantSlotID: b.RestaurantSlotID,
+			BookingID: b.ID, PartnerID: *b.PartnerID, ShowID: b.ShowID, EventSessionID: b.EventSessionID, RestaurantSlotID: b.RestaurantSlotID,
 			LinkedAccountID: *terms.RazorpayAccountID, AmountPaise: lines.Net,
 		})
 		if err != nil {
@@ -730,6 +750,12 @@ func (s *Service) giveUp(ctx context.Context, q *db.Queries, b db.Booking, cance
 	}
 	if _, err := q.CancelBooking(ctx, db.CancelBookingParams{ID: b.ID, Reason: &cancelReason}); err != nil {
 		return nil, err
+	}
+	if b.TravelOrderID != nil {
+		// The supplier block lapses on its own; the order records why.
+		if _, err := q.MarkTravelOrderFailed(ctx, db.MarkTravelOrderFailedParams{ID: *b.TravelOrderID, LastError: &cancelReason}); err != nil {
+			return nil, err
+		}
 	}
 	if err := notifyCancelled(ctx, q, b.ID, cancelReason, amount); err != nil {
 		return nil, err
@@ -812,6 +838,8 @@ func (s *Service) cancelQuote(ctx context.Context, q *db.Queries, b db.Booking, 
 	switch b.Vertical {
 	case VerticalRestaurant:
 		return s.restaurantQuote(ctx, q, b, startsAt)
+	case VerticalBus:
+		return s.busQuote(ctx, q, b)
 	case VerticalMovie:
 		return s.CancelPolicy(b, startsAt), nil
 	}
@@ -825,6 +853,9 @@ func (s *Service) cancelQuote(ctx context.Context, q *db.Queries, b db.Booking, 
 }
 
 func (s *Service) CancelByUser(ctx context.Context, userID, bookingID uuid.UUID) (db.Booking, error) {
+	if b, err := s.q.GetBookingForUser(ctx, db.GetBookingForUserParams{ID: bookingID, UserID: userID}); err == nil && b.Vertical == VerticalBus {
+		return s.cancelBus(ctx, userID, bookingID)
+	}
 	var (
 		out db.Booking
 		ch  []seatevents.Change

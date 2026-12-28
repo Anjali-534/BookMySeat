@@ -1,20 +1,27 @@
 import Link from "next/link";
 import { brand } from "@bookmyseat/brand";
 import { publicApi } from "@bookmyseat/web-core/server";
+import { getFeatures } from "@/lib/features";
 
 // Rendered per request so a newly added city shows up without a rebuild.
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
-  const { data } = await publicApi().GET("/api/v1/cities");
+  const [{ data }, features] = await Promise.all([publicApi().GET("/api/v1/cities"), getFeatures()]);
   const cities = data?.cities ?? [];
   return (
     <div className="space-y-10">
       <section className="rounded-card bg-gradient-to-br from-primary to-[#8a5cff] px-6 py-12 text-primary-fg sm:px-10">
         <h1 className="max-w-xl text-3xl font-bold leading-tight sm:text-4xl">{brand.tagline}</h1>
         <p className="mt-3 max-w-lg text-primary-fg/80">
-          Pick your city to see what&apos;s on: movies, events and restaurant tables. Bus and flights are coming soon.
+          Pick your city to see what&apos;s on: movies, events and restaurant tables.{" "}
+          {features.bus ? "Intercity buses too. Flights are coming soon." : "Bus and flights are coming soon."}
         </p>
+        {features.bus && (
+          <Link href="/bus" className="mt-5 inline-block rounded-btn bg-surface px-5 py-2.5 font-medium text-ink hover:bg-surface/90">
+            Book a bus
+          </Link>
+        )}
       </section>
 
       <section>

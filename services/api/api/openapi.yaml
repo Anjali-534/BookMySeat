@@ -123,7 +123,8 @@ components:
       enum: [available, held, booked]
     BookingStatus:
       type: string
-      enum: [pending_payment, confirmed, expired, cancelled, released]
+      enum: [pending_payment, processing, confirmed, expired, cancelled, released]
+      description: "processing: paid, the operator's ticket is being issued (bus)"
     Movie:
       type: object
       required: [id, slug, title, synopsis, duration_min, certificate, languages, genres, release_date, poster_url, banner_url]
@@ -241,7 +242,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         amount_paise: { type: integer, format: int64 }
-        reason: { type: string, enum: [user_cancel, show_cancelled, late_payment, duplicate_payment, amount_mismatch, admin] }
+        reason: { type: string, enum: [user_cancel, show_cancelled, late_payment, duplicate_payment, amount_mismatch, admin, ticket_failed, operator_cancelled] }
         status: { type: string, enum: [pending, processing, processed, failed] }
         created_at: { type: string, format: date-time }
         processed_at: { type: [string, "null"], format: date-time }
@@ -263,7 +264,7 @@ components:
         hold_expires_at: { type: string, format: date-time }
         confirmed_at: { type: [string, "null"], format: date-time }
         cancelled_at: { type: [string, "null"], format: date-time }
-        cancel_reason: { type: [string, "null"], enum: [user, show_cancelled, late_payment, amount_mismatch, admin, null] }
+        cancel_reason: { type: [string, "null"], enum: [user, show_cancelled, late_payment, amount_mismatch, admin, ticket_failed, operator_cancelled, null] }
         checked_in_at: { type: [string, "null"], format: date-time }
         created_at: { type: string, format: date-time }
         show:
@@ -298,7 +299,7 @@ components:
             description: "Every ticket line: seats and GA tickets. GST values are copied at hold time."
             properties:
               seat_id: { type: [string, "null"], format: uuid, description: "null for GA tickets" }
-              kind: { type: string, enum: [seat, ga_ticket, reservation] }
+              kind: { type: string, enum: [seat, ga_ticket, reservation, bus_seat] }
               label: { type: string, description: "Seat label, ticket type, or 'Table for N'" }
               category: { type: string, description: "Layout category, or ga for GA tickets" }
               price_paise: { type: integer, format: int64 }
@@ -316,7 +317,7 @@ components:
             required: [ticket_id, kind, seat_label, status, checked_in_at, qr_token]
             properties:
               ticket_id: { type: string, format: uuid }
-              kind: { type: string, enum: [seat, ga_ticket, reservation] }
+              kind: { type: string, enum: [seat, ga_ticket, reservation, bus_seat] }
               seat_label: { type: string }
               status: { type: string, enum: [none, valid, used, void] }
               checked_in_at: { type: [string, "null"], format: date-time }
@@ -327,6 +328,9 @@ components:
         reservation:
           oneOf: [{ $ref: "#/components/schemas/BookingReservation" }, { type: "null" }]
           description: "Restaurant bookings only (the table: party, mode, status)"
+        bus:
+          oneOf: [{ $ref: "#/components/schemas/BusBooking" }, { type: "null" }]
+          description: "Bus bookings only (the operator's ticket: PNR, passengers, points, fee, fare GST)"
     BookingSummary:
       type: object
       required: [id, code, vertical, status, seat_count, total_paise, created_at, hold_expires_at, starts_at, title, movie_title, poster_url, venue_name, hall_name, seats]
@@ -487,9 +491,294 @@ components:
             status: { $ref: "#/components/schemas/ReservationStatus" }
             special_request: { type: string }
             mode: { $ref: "#/components/schemas/ReservationMode" }
+    # ---------------- Phase 3A: travel (bus) ----------------
+    Features:
+      type: object
+      required: [bus, flights]
+      properties:
+        bus: { type: boolean, description: "FEATURE_BUS: show the Bus tab" }
+        flights: { type: boolean, description: "Always false until Phase 3B" }
+    BusCity:
+      type: object
+      required: [id, name, state, popular]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        state: { type: string }
+        popular: { type: boolean }
+    BusPoint:
+      type: object
+      required: [id, name, address, landmark, time]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        address: { type: string }
+        landmark: { type: string }
+        time: { type: string, format: date-time }
+    BusPolicyTier:
+      type: object
+      required: [hours_before, charge_bps]
+      description: "Cancelling at least hours_before hours before departure costs charge_bps of the fare. Below the smallest tier: not cancellable."
+      properties:
+        hours_before: { type: integer }
+        charge_bps: { type: integer }
+    BusTrip:
+      type: object
+      required: [id, operator, bus_type, ac, sleeper, origin, destination, departs_at, arrives_at, fare_from_paise, seats_available, rating, amenities, boarding_points, dropping_points, cancellation_policy]
+      properties:
+        id: { type: string }
+        operator: { type: string }
+        bus_type: { type: string }
+        ac: { type: boolean }
+        sleeper: { type: boolean }
+        origin: { type: string }
+        destination: { type: string }
+        departs_at: { type: string, format: date-time }
+        arrives_at: { type: string, format: date-time }
+        fare_from_paise: { type: integer, format: int64 }
+        seats_available: { type: integer }
+        rating: { type: number }
+        amenities: { type: array, items: { type: string } }
+        boarding_points: { type: array, items: { $ref: "#/components/schemas/BusPoint" } }
+        dropping_points: { type: array, items: { $ref: "#/components/schemas/BusPoint" } }
+        cancellation_policy: { type: array, items: { $ref: "#/components/schemas/BusPolicyTier" } }
+    BusSeat:
+      type: object
+      required: [id, label, deck, row, col, kind, fare_paise, available, ladies_only]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        deck: { type: string, enum: [lower, upper] }
+        row: { type: integer }
+        col: { type: integer }
+        kind: { type: string, enum: [seater, sleeper] }
+        fare_paise: { type: integer, format: int64, description: "GST-inclusive, as the operator charges it" }
+        available: { type: boolean }
+        ladies_only: { type: boolean }
+    BusLayout:
+      type: object
+      required: [trip, decks, rows, cols, seats]
+      properties:
+        trip: { $ref: "#/components/schemas/BusTrip" }
+        decks: { type: integer }
+        rows: { type: integer }
+        cols: { type: integer }
+        seats: { type: array, items: { $ref: "#/components/schemas/BusSeat" } }
+    TravelFee:
+      type: object
+      required: [fee_mode, fee_paise, fee_gst_paise, fee_gst_rate_bps, note]
+      description: "The visible convenience fee (never a markup on the fare), with 18% GST. Not refunded on customer cancellation; refunded in full when the operator cancels or the ticket can't be issued."
+      properties:
+        fee_mode: { type: string, enum: [per_booking, per_pax] }
+        fee_paise: { type: integer, format: int64 }
+        fee_gst_paise: { type: integer, format: int64 }
+        fee_gst_rate_bps: { type: integer }
+        note: { type: string }
+    TravelFeeSetting:
+      type: object
+      required: [vertical, fee_mode, amount_paise, updated_by, updated_at]
+      properties:
+        vertical: { type: string, enum: [bus, flight] }
+        fee_mode: { type: string, enum: [per_booking, per_pax] }
+        amount_paise: { type: integer, format: int64 }
+        updated_by: { type: [string, "null"], format: uuid }
+        updated_at: { type: string, format: date-time }
+    BusTripResponse:
+      type: object
+      required: [layout, fee_per_booking_example, fee_setting, max_seats, id_proof_required, hold_minutes]
+      properties:
+        layout: { $ref: "#/components/schemas/BusLayout" }
+        fee_per_booking_example: { $ref: "#/components/schemas/TravelFee" }
+        fee_setting:
+          type: object
+          required: [fee_mode, amount_paise, gst_rate_bps, note]
+          properties:
+            fee_mode: { type: string, enum: [per_booking, per_pax] }
+            amount_paise: { type: integer, format: int64 }
+            gst_rate_bps: { type: integer }
+            note: { type: string }
+        max_seats: { type: integer }
+        id_proof_required: { type: boolean }
+        hold_minutes: { type: integer }
+    BusPassengerInput:
+      type: object
+      required: [seat_id, name, age, gender]
+      properties:
+        seat_id: { type: string }
+        name: { type: string, maxLength: 80, description: "Exactly as on the traveller's ID" }
+        age: { type: integer, minimum: 1, maximum: 120 }
+        gender: { type: string, enum: [M, F] }
+        id_type: { type: string, enum: [aadhaar, pan, passport, driving_licence, voter_id] }
+        id_number: { type: string, maxLength: 30, description: "Sealed at rest; never returned (only the last 4 characters)" }
+    BusHoldInput:
+      type: object
+      required: [trip_id, boarding_point_id, dropping_point_id, passengers, expected_fare_paise]
+      properties:
+        trip_id: { type: string }
+        boarding_point_id: { type: string }
+        dropping_point_id: { type: string }
+        passengers: { type: array, minItems: 1, maxItems: 6, items: { $ref: "#/components/schemas/BusPassengerInput" } }
+        contact_phone: { type: string, description: "Defaults to the account's phone" }
+        contact_email: { type: string, format: email }
+        expected_fare_paise: { type: integer, format: int64, description: "The total seat fare the customer saw (the layout fares, or the new_fare_paise of a 409 fare_changed they accepted). Any other amount is 409 fare_changed with details.new_fare_paise; the supplier only ever charges the amount sent here" }
+    BusPassenger:
+      type: object
+      required: [seat_label, name, age, gender, primary, fare_paise, id_type, id_masked]
+      properties:
+        seat_label: { type: string }
+        name: { type: string }
+        age: { type: integer }
+        gender: { type: string, enum: [M, F] }
+        primary: { type: boolean }
+        fare_paise: { type: integer, format: int64 }
+        id_type: { type: [string, "null"] }
+        id_masked: { type: [string, "null"], description: "••••1234: the full number is never returned" }
+    FareGST:
+      type: object
+      required: [rate_bps, gst_paise, liable]
+      properties:
+        rate_bps: { type: integer }
+        gst_paise: { type: integer, format: int64 }
+        liable: { type: string, enum: [operator, platform, undetermined] }
+    TravelOrderStatus:
+      type: string
+      enum: [held, expired, ticketing, confirmed, failed, needs_attention, cancelled, operator_cancelled]
+    BusBooking:
+      type: object
+      required: [order_id, status, status_note, operator, bus_type, origin, destination, departs_at, arrives_at, boarding_point, dropping_point, pnr, ticket_ref, passengers, contact_phone_masked, fare_paise, fee, fare_gst, cancellation_policy, cancellation_charge_paise, refund_paise, pii_purged]
+      properties:
+        order_id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/TravelOrderStatus" }
+        status_note: { type: string }
+        operator: { type: string }
+        bus_type: { type: string }
+        origin: { type: string }
+        destination: { type: string }
+        departs_at: { type: string, format: date-time }
+        arrives_at: { type: string, format: date-time }
+        boarding_point: { $ref: "#/components/schemas/BusPoint" }
+        dropping_point: { $ref: "#/components/schemas/BusPoint" }
+        pnr: { type: [string, "null"] }
+        ticket_ref: { type: [string, "null"] }
+        passengers: { type: array, items: { $ref: "#/components/schemas/BusPassenger" } }
+        contact_phone_masked: { type: [string, "null"] }
+        fare_paise: { type: integer, format: int64 }
+        fee: { $ref: "#/components/schemas/TravelFee" }
+        fare_gst:
+          oneOf: [{ $ref: "#/components/schemas/FareGST" }, { type: "null" }]
+          description: "TODO(CA): null until BUS_GST_LIABILITY is configured"
+        cancellation_policy: { type: array, items: { $ref: "#/components/schemas/BusPolicyTier" } }
+        cancellation_charge_paise: { type: [integer, "null"], format: int64 }
+        refund_paise: { type: [integer, "null"], format: int64 }
+        pii_purged: { type: boolean }
+    TravelCall:
+      type: object
+      required: [id, order_id, supplier, op, ref, outcome, error, duration_ms, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        order_id: { type: [string, "null"], format: uuid }
+        supplier: { type: string }
+        op: { type: string }
+        ref: { type: [string, "null"] }
+        outcome: { type: string }
+        error: { type: [string, "null"] }
+        duration_ms: { type: integer }
+        created_at: { type: string, format: date-time }
+    AdminTravelOrderRow:
+      type: object
+      required: [id, status, supplier, operator_name, origin, destination, departs_at, fare_paise, pnr, ticket_ref, attention_reason, confirm_attempts, status_checks, created_at, updated_at, booking_id, code, booking_status, total_paise, seat_count]
+      properties:
+        id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/TravelOrderStatus" }
+        supplier: { type: string }
+        operator_name: { type: string }
+        origin: { type: string }
+        destination: { type: string }
+        departs_at: { type: string, format: date-time }
+        fare_paise: { type: integer, format: int64 }
+        pnr: { type: [string, "null"] }
+        ticket_ref: { type: [string, "null"] }
+        attention_reason: { type: [string, "null"] }
+        confirm_attempts: { type: integer }
+        status_checks: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        booking_id: { type: string, format: uuid }
+        code: { type: string }
+        booking_status: { $ref: "#/components/schemas/BookingStatus" }
+        total_paise: { type: integer, format: int64 }
+        seat_count: { type: integer }
+    AdminTravelOrder:
+      allOf:
+        - { $ref: "#/components/schemas/BusBooking" }
+        - type: object
+          required: [booking_id, code, booking_status, total_paise, supplier, trip_id, block_key, block_expires_at, operator_entity_type, gst, supplier_net_paise, confirm_attempts, status_checks, attention_reason, last_error, resolution_note, created_at, calls, refunds]
+          properties:
+            booking_id: { type: string, format: uuid }
+            code: { type: string }
+            booking_status: { $ref: "#/components/schemas/BookingStatus" }
+            total_paise: { type: integer, format: int64 }
+            supplier: { type: string }
+            trip_id: { type: string }
+            block_key: { type: string }
+            block_expires_at: { type: string, format: date-time }
+            operator_entity_type: { type: string, enum: [company, non_company, unknown] }
+            gst: { $ref: "#/components/schemas/FareGST" }
+            supplier_net_paise: { type: integer, format: int64 }
+            confirm_attempts: { type: integer }
+            status_checks: { type: integer }
+            attention_reason: { type: [string, "null"] }
+            last_error: { type: [string, "null"] }
+            resolution_note: { type: [string, "null"] }
+            created_at: { type: string, format: date-time }
+            calls: { type: array, items: { $ref: "#/components/schemas/TravelCall" } }
+            refunds: { type: array, items: { $ref: "#/components/schemas/Refund" } }
+    WalletEntry:
+      type: object
+      required: [id, supplier, kind, amount_paise, order_id, supplier_balance_paise, note, created_by, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        supplier: { type: string }
+        kind: { type: string, enum: [topup, ticket, refund, adjustment] }
+        amount_paise: { type: integer, format: int64, description: "+ credit, - debit" }
+        order_id: { type: [string, "null"], format: uuid }
+        supplier_balance_paise: { type: [integer, "null"], format: int64 }
+        note: { type: string }
+        created_by: { type: [string, "null"], format: uuid }
+        created_at: { type: string, format: date-time }
+    AdminWallet:
+      type: object
+      required: [supplier, min_balance_paise, balance_paise, low, ledger]
+      properties:
+        supplier: { type: string }
+        min_balance_paise: { type: integer, format: int64 }
+        balance_paise: { type: [integer, "null"], format: int64 }
+        balance_error: { type: string }
+        low: { type: boolean }
+        ledger: { type: array, items: { $ref: "#/components/schemas/WalletEntry" } }
+    ReconNote:
+      type: object
+      required: [order_id, code, from, to, detail]
+      properties:
+        order_id: { type: string, format: uuid }
+        code: { type: string }
+        from: { type: string }
+        to: { type: string }
+        detail: { type: string }
+    ReconRun:
+      type: object
+      required: [id, started_at, finished_at, checked, changed, errors, notes]
+      properties:
+        id: { type: integer, format: int64 }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+        checked: { type: integer }
+        changed: { type: integer }
+        errors: { type: integer }
+        notes: { type: array, items: { $ref: "#/components/schemas/ReconNote" } }
     Vertical:
       type: string
-      enum: [movie, event, restaurant]
+      enum: [movie, event, restaurant, bus]
     LayoutCategory:
       type: object
       description: A seat category defined by the seat layout itself (max 8 per layout). Movie layouts have classic, premium and recliner.
@@ -1154,7 +1443,7 @@ components:
         slots: { type: array, items: { $ref: "#/components/schemas/PublicSlot" } }
     SearchMovie:
       type: object
-      required: [id, slug, title, poster_url, certificate, genres, languages, exact]
+      required: [id, slug, title, poster_url, certificate, genres, languages, release_date, exact, coming_soon]
       properties:
         id: { type: string, format: uuid }
         slug: { type: string }
@@ -1163,7 +1452,11 @@ components:
         certificate: { type: string }
         genres: { type: array, items: { type: string } }
         languages: { type: array, items: { type: string } }
+        release_date: { type: string, format: date }
         exact: { type: boolean }
+        coming_soon:
+          type: boolean
+          description: Release date ahead and no shows in this city yet. Show a "Coming soon" label and no booking button.
     SearchEvent:
       type: object
       required: [id, slug, title, category, poster_url, next_session_at, exact]
@@ -2991,3 +3284,147 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string, minLength: 2, maxLength: 40 }, sort: { type: integer }, active: { type: boolean } } } } } }
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: object, properties: { cuisine: { $ref: "#/components/schemas/Cuisine" } } } } } }
+
+  # ---------------- Phase 3A: travel (bus) ----------------
+  /api/v1/features:
+    get:
+      summary: Travel feature flags (Bus / Flights tabs)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Features" } } } }
+  /api/v1/bus/cities:
+    get:
+      summary: Cities with bus service (404 feature_disabled when the bus is off)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [cities], properties: { cities: { type: array, items: { $ref: "#/components/schemas/BusCity" } } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/bus/search:
+    get:
+      summary: Buses from → to on a day (today to 60 days ahead)
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string } }
+        - { name: to, in: query, required: true, schema: { type: string } }
+        - { name: date, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [from, to, date, trips], properties: { from: { type: string }, to: { type: string }, date: { type: string, format: date }, trips: { type: array, items: { $ref: "#/components/schemas/BusTrip" } } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/bus/trips/{tripId}:
+    get:
+      summary: Seat map, boarding/dropping points, cancellation policy and the fee to show on the review screen
+      parameters: [{ name: tripId, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/BusTripResponse" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/bus/holds:
+    post:
+      security: [{ bearer: [] }]
+      summary: Block the seats at the operator, create the pending booking and the payment order
+      description: >
+        409 fare_changed (details.old_fare_paise, details.new_fare_paise), 409 seats_unavailable, 409 bus_rejected,
+        409 trip_closed, 422 invalid_name / invalid_id / invalid_seat / seat_ladies_only / invalid_point,
+        503 bus_unavailable (supplier down or wallet low: no payment taken).
+        After payment the booking is 'processing' until the ticket is issued.
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/BusHoldInput" } } } }
+      responses:
+        "201":
+          description: Held
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [booking, checkout]
+                properties:
+                  booking: { $ref: "#/components/schemas/Booking" }
+                  checkout: { $ref: "#/components/schemas/Checkout" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/travel/orders:
+    get:
+      security: [{ bearer: [] }]
+      summary: Travel orders (filter by status, e.g. needs_attention, or by booking code)
+      parameters:
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/TravelOrderStatus" } }
+        - { name: code, in: query, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [orders, counts], properties: { orders: { type: array, items: { $ref: "#/components/schemas/AdminTravelOrderRow" } }, counts: { type: object, additionalProperties: { type: integer } } } } } } }
+  /api/v1/admin/travel/orders/{orderId}:
+    get:
+      security: [{ bearer: [] }]
+      summary: One order with its supplier calls and refunds (ID numbers masked)
+      parameters: [{ name: orderId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [order], properties: { order: { $ref: "#/components/schemas/AdminTravelOrder" } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/travel/orders/{orderId}/resolve:
+    post:
+      security: [{ bearer: [] }]
+      summary: Settle an order waiting for a ticket - confirm (with the supplier's ticket number) or refund everything
+      parameters: [{ name: orderId, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [action, note], properties: { action: { type: string, enum: [confirm, refund] }, ticket_ref: { type: string }, pnr: { type: string }, note: { type: string, minLength: 3, maxLength: 500 } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [order], properties: { order: { $ref: "#/components/schemas/AdminTravelOrder" } } } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/travel/orders/{orderId}/recheck:
+    post:
+      security: [{ bearer: [] }]
+      summary: Ask the supplier now; settles the order if the answer is definite
+      parameters: [{ name: orderId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [order], properties: { order: { $ref: "#/components/schemas/AdminTravelOrder" } } } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/travel/wallet:
+    get:
+      security: [{ bearer: [] }]
+      summary: Supplier wallet balance, minimum and ledger
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AdminWallet" } } } }
+  /api/v1/admin/travel/wallet/topups:
+    post:
+      security: [{ bearer: [] }]
+      summary: Record a top-up made at the supplier
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [amount_paise, note], properties: { amount_paise: { type: integer, format: int64, minimum: 100 }, note: { type: string, minLength: 3, maxLength: 200 } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AdminWallet" } } } }
+  /api/v1/admin/travel/fees:
+    get:
+      security: [{ bearer: [] }]
+      summary: Convenience fee per travel vertical
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [fees, fee_gst_rate_bps, note], properties: { fees: { type: array, items: { $ref: "#/components/schemas/TravelFeeSetting" } }, fee_gst_rate_bps: { type: integer }, note: { type: string } } } } } }
+  /api/v1/admin/travel/fees/{vertical}:
+    put:
+      security: [{ bearer: [] }]
+      summary: Set a vertical's fee (per booking or per traveller; 18% GST is added on top)
+      parameters: [{ name: vertical, in: path, required: true, schema: { type: string, enum: [bus, flight] } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [fee_mode, amount_paise], properties: { fee_mode: { type: string, enum: [per_booking, per_pax] }, amount_paise: { type: integer, format: int64, minimum: 0, maximum: 100000 } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [fee], properties: { fee: { $ref: "#/components/schemas/TravelFeeSetting" } } } } } }
+  /api/v1/admin/travel/reconcile:
+    post:
+      security: [{ bearer: [] }]
+      summary: Run reconciliation now (also hourly in the worker)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [run], properties: { run: { type: object, required: [run_id, checked, changed, errors, notes], properties: { run_id: { type: integer }, checked: { type: integer }, changed: { type: integer }, errors: { type: integer }, notes: { type: array, items: { $ref: "#/components/schemas/ReconNote" } } } } } } } } }
+  /api/v1/admin/travel/reconciliation:
+    get:
+      security: [{ bearer: [] }]
+      summary: The last 20 reconciliation runs
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [runs], properties: { runs: { type: array, items: { $ref: "#/components/schemas/ReconRun" } } } } } } }
+  /api/v1/admin/travel/calls:
+    get:
+      security: [{ bearer: [] }]
+      summary: The last 100 supplier calls (no passenger data)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [calls], properties: { calls: { type: array, items: { $ref: "#/components/schemas/TravelCall" } } } } } } }

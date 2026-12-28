@@ -19,6 +19,7 @@ export function CheckoutView({ held, onRelease, changeLabel = "Change seats" }: 
   const [error, setError] = useState<string | null>(null);
   const fake = checkout.provider === "fake";
   const table = b.vertical === "restaurant";
+  const bus = b.vertical === "bus";
   const native = razorpayAvailable();
 
   useEffect(() => {
@@ -68,7 +69,16 @@ export function CheckoutView({ held, onRelease, changeLabel = "Change seats" }: 
         </Text>
         <Text style={[type.heading, { marginTop: spacing.sm }]}>{b.show.title}</Text>
         <Text style={type.caption}>{b.seats.map((s) => s.label).join(", ")}</Text>
-        <Line k={table ? `Deposit (${b.seat_count} ${b.seat_count === 1 ? "guest" : "guests"})` : `Tickets (${b.seat_count})`} v={formatPaise(b.ticket_amount_paise)} />
+        <Line
+          k={
+            table
+              ? `Deposit (${b.seat_count} ${b.seat_count === 1 ? "guest" : "guests"})`
+              : bus
+                ? `Bus fare (${b.seat_count} ${b.seat_count === 1 ? "seat" : "seats"})`
+                : `Tickets (${b.seat_count})`
+          }
+          v={formatPaise(b.ticket_amount_paise)}
+        />
         <Line k="Convenience fee" v={formatPaise(b.fee_paise)} />
         <Line k="GST on fee (18%)" v={formatPaise(b.fee_gst_paise)} />
         <Line k="Total" v={formatPaise(b.total_paise)} bold />
@@ -80,7 +90,9 @@ export function CheckoutView({ held, onRelease, changeLabel = "Change seats" }: 
         <Text style={[type.caption, { marginTop: spacing.sm }]}>
           {table
             ? "The deposit includes GST and is deducted from your bill at the restaurant. The convenience fee isn't refunded if you cancel."
-            : "Ticket prices include GST. The convenience fee isn't refunded if you cancel."}
+            : bus
+              ? `The fare includes GST, as the operator charges it. ${b.bus?.fee.note ?? ""}`
+              : "Ticket prices include GST. The convenience fee isn't refunded if you cancel."}
         </Text>
       </View>
       {error && <ErrorText>{error}</ErrorText>}

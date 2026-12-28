@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { formatDateOnly, formatDuration, formatPaise, formatShowTime } from "@bookmyseat/types";
+import { formatDateOnly, formatDuration, formatPaise, formatShowTime, isComingSoon } from "@bookmyseat/types";
 import { publicApi } from "@bookmyseat/web-core/server";
 import { Poster } from "@/components/Poster";
 
@@ -24,6 +24,7 @@ export default async function MoviePage({ params, searchParams }: Props) {
   const { data: md, response } = await api.GET("/api/v1/movies/{slug}", { params: { path: { slug } } });
   if (response.status === 404 || !md) notFound();
   const m = md.movie;
+  const comingSoon = isComingSoon(m.release_date);
   const shows = city
     ? (await api.GET("/api/v1/movies/{slug}/shows", { params: { path: { slug }, query: { city, date } } })).data
     : undefined;
@@ -36,6 +37,9 @@ export default async function MoviePage({ params, searchParams }: Props) {
         </div>
         <div>
           <h1 className="text-3xl font-bold">{m.title}</h1>
+          {comingSoon && (
+            <p className="mt-2 inline-block rounded-full bg-bg px-2.5 py-0.5 text-xs font-medium text-muted">Coming soon</p>
+          )}
           <p className="mt-2 text-sm text-muted">
             {m.certificate} · {formatDuration(m.duration_min)} · {m.genres.join(", ")} · {m.languages.join(", ")}
           </p>
@@ -54,7 +58,11 @@ export default async function MoviePage({ params, searchParams }: Props) {
         <section>
           <h2 className="text-lg font-semibold">Showtimes in {shows.city.name}</h2>
           {shows.dates.length === 0 ? (
-            <p className="mt-3 text-sm text-muted">No upcoming shows in {shows.city.name}.</p>
+            <p className="mt-3 text-sm text-muted">
+              {comingSoon
+                ? `Coming soon. Releases ${formatDateOnly(m.release_date)}; bookings open once cinemas in ${shows.city.name} list shows.`
+                : `No upcoming shows in ${shows.city.name}.`}
+            </p>
           ) : (
             <>
               <nav className="mt-3 flex gap-2 overflow-x-auto pb-1" aria-label="Dates">

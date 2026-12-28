@@ -284,7 +284,7 @@ const listShowBookingsForPartner = `-- name: ListShowBookingsForPartner :many
 SELECT b.id, b.code, b.status, b.seat_count, b.ticket_amount_paise, b.confirmed_at, b.checked_in_at,
        (SELECT string_agg(bi.seat_label, ', ' ORDER BY bi.seat_label) FROM booking_items bi WHERE bi.booking_id = b.id)::text AS seats
 FROM bookings b
-WHERE b.target_id = $1 AND b.partner_id = $2 AND b.status IN ('confirmed', 'cancelled')
+WHERE b.target_id = $1 AND b.partner_id = $2::uuid AND b.status IN ('confirmed', 'cancelled')
 ORDER BY b.confirmed_at NULLS LAST
 `
 

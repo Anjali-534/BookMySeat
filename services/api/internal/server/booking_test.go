@@ -27,15 +27,17 @@ import (
 	"github.com/Anjali-534/bookmyseat/services/api/internal/seatevents"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/server"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/testutil"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/travel/bus"
 )
 
 // ---------- harness ----------
 
 type bookingEnv struct {
 	*env
-	fake *razorpay.Fake
-	svc  *booking.Service // same pool + fake: used to run worker jobs
-	stop chan struct{}    // close to end SSE streams, like the API's shutdown signal
+	fake    *razorpay.Fake
+	busMock *bus.Mock        // the bus supplier (shared by the API and the job runner, like Redis)
+	svc     *booking.Service // same pool + fake: used to run worker jobs
+	stop    chan struct{}    // close to end SSE streams, like the API's shutdown signal
 }
 
 const bffSecret = "test-bff-secret-test-bff-secret-xx"
@@ -52,6 +54,7 @@ func newBookingEnv(t *testing.T, mutate func(*config.Config)) *bookingEnv {
 		PaymentProvider: "fake", DevWebhookSim: true, BFFSharedSecret: bffSecret,
 		HoldTTL: 10 * time.Minute, CancelCutoff: 2 * time.Hour, MaxSeatsPerBooking: 10,
 		ShowCleanupGap: 15 * time.Minute, SSEMaxPerIP: 6, SSEMaxDuration: time.Minute,
+		BusGSTRateBps: 500, // envDefault in config
 	}
 	if mutate != nil {
 		mutate(&cfg)
@@ -64,10 +67,14 @@ func newBookingEnv(t *testing.T, mutate func(*config.Config)) *bookingEnv {
 		logOut = os.Stderr
 	}
 	log := slog.New(slog.NewTextHandler(logOut, nil))
-	e, err := server.New(server.Deps{Cfg: cfg, Log: log, Pool: pool, Redis: rdb, SMS: sms, Gateway: fake, Stop: stop}, relaxed)
+	busMock := bus.NewMock(rdb, "mockbus-test:"+uuid.NewString()+":")
+	e, err := server.New(server.Deps{Cfg: cfg, Log: log, Pool: pool, Redis: rdb, SMS: sms, Gateway: fake, Stop: stop, Bus: busMock}, relaxed)
 	require.NoError(t, err)
-	svc := booking.NewService(pool, fake, seatevents.NewPublisher(rdb, log), server.BookingConfig(cfg), log)
-	return &bookingEnv{env: &env{t: t, engine: e, pool: pool, sms: sms, cfg: cfg}, fake: fake, svc: svc, stop: stop}
+	bcfg := server.BookingConfig(cfg)
+	bcfg.Bus, err = server.BusConfig(cfg, rdb, busMock)
+	require.NoError(t, err)
+	svc := booking.NewService(pool, fake, seatevents.NewPublisher(rdb, log), bcfg, log)
+	return &bookingEnv{env: &env{t: t, engine: e, pool: pool, sms: sms, cfg: cfg}, fake: fake, busMock: busMock, svc: svc, stop: stop}
 }
 
 func (b *bookingEnv) idem(s session) map[string]string {
@@ -81,7 +88,8 @@ func (b *bookingEnv) drainJobs() {
 	handlers := map[string]func(context.Context, json.RawMessage) error{
 		booking.JobRefund: b.svc.RefundJob, booking.JobShowCancelled: b.svc.ShowCancelledJob,
 		booking.JobRouteTransfer: b.svc.RouteTransferJob, booking.JobSettleShow: b.svc.SettleShowJob,
-		booking.JobRouteRelease:    b.svc.RouteReleaseJob,
+		booking.JobRouteRelease: b.svc.RouteReleaseJob,
+		booking.JobBusConfirm:   b.svc.BusConfirmJob, booking.JobBusStatus: b.svc.BusStatusJob,
 		restaurants.JobMaterialise: restaurants.NewMaterialiser(b.pool, slog.New(slog.NewTextHandler(io.Discard, nil))).Job,
 	}
 	for range 10 {

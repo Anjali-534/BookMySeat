@@ -378,6 +378,52 @@ func TestSearchTypoMatchesOnlyWhenFullTextFindsNothing(t *testing.T) {
 	assert.Equal(t, []string{"The Paper Lantern"}, titles(b.search("papr lanturn"), "movies"), "0.44, just above the threshold")
 }
 
+// Coming-soon movies (release date ahead) are searchable without shows and
+// flagged coming_soon so the apps label them and show no booking button. A
+// released movie with no shows in the city, or an archived one, is not.
+func TestSearchComingSoonMovies(t *testing.T) {
+	b := newBookingEnv(t, nil)
+	b.setupShow() // "The Paper Lantern", released 3 days ago, a show in testcity
+	ctx := context.Background()
+	add := func(slug, title string, releaseInDays int, status string) {
+		_, err := b.pool.Exec(ctx, `INSERT INTO movies (slug, title, duration_min, languages, genres, release_date, status)
+			VALUES ($1, $2, 120, '{Hindi}', '{Drama}', current_date + $3::int, $4)`, slug, title, releaseInDays, status)
+		require.NoError(t, err)
+	}
+	add("paper-kites", "The Paper Kites", 20, "active")    // coming soon, no shows
+	add("paper-boats", "Paper Boats", -30, "active")       // released, no shows here: not searchable
+	add("paper-planes", "Paper Planes", 40, "archived")    // archived: never
+	add("monsoon-letters", "Monsoon Letters", 1, "active") // releases tomorrow
+
+	res := b.search("paper")
+	assert.Equal(t, []string{"The Paper Lantern", "The Paper Kites"}, titles(res, "movies"), "bookable first, then coming soon")
+	ms := res["movies"].([]any)
+	assert.Equal(t, false, ms[0].(map[string]any)["coming_soon"])
+	kites := ms[1].(map[string]any)
+	assert.Equal(t, true, kites["coming_soon"])
+	var want string
+	require.NoError(t, b.pool.QueryRow(ctx, `SELECT (current_date + 20)::text`).Scan(&want))
+	assert.Equal(t, want, kites["release_date"])
+
+	assert.Equal(t, []string{"Monsoon Letters"}, titles(b.search("monsoon"), "movies"))
+	assert.Equal(t, []string{"Monsoon Letters"}, titles(b.search("monsun leters"), "movies"), "typo matching applies too")
+	assert.Empty(t, b.search("boats")["movies"])
+	assert.Empty(t, b.search("planes")["movies"])
+
+	// The movie page has nothing to book: no dates, no shows.
+	r := b.do("GET", "/api/v1/movies/paper-kites/shows?city=testcity", nil, nil)
+	require.Equal(t, 200, r.Code, string(r.Raw))
+	assert.Empty(t, r.Body["dates"])
+	assert.Empty(t, r.Body["venues"])
+
+	// Coming-soon films are city-independent: another city finds it too.
+	_, err := db.New(b.pool).UpsertCity(ctx, db.UpsertCityParams{Slug: "othercity", Name: "Other City", State: "TS"})
+	require.NoError(t, err)
+	r = b.do("GET", "/api/v1/search?city=othercity&q=paper", nil, nil)
+	require.Equal(t, 200, r.Code)
+	assert.Equal(t, []string{"The Paper Kites"}, titles(r.Body, "movies"), "the Paper Lantern shows are in testcity only")
+}
+
 func TestSearchRankingTyposAndScope(t *testing.T) {
 	b := newBookingEnv(t, nil)
 	f := b.setupShow() // "The Paper Lantern", a show 3 h from now in testcity

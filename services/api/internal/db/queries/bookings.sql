@@ -96,9 +96,9 @@ GROUP BY ticket_type_id
 ORDER BY ticket_type_id;
 
 -- name: InsertBooking :one
-INSERT INTO bookings (code, user_id, vertical, show_id, event_session_id, restaurant_slot_id, partner_id, seat_count,
+INSERT INTO bookings (code, user_id, vertical, show_id, event_session_id, restaurant_slot_id, travel_order_id, partner_id, seat_count,
                       ticket_amount_paise, ticket_gst_paise, fee_paise, fee_gst_paise, total_paise, hold_expires_at)
-VALUES (@code, @user_id, @vertical, sqlc.narg('show_id'), sqlc.narg('event_session_id'), sqlc.narg('restaurant_slot_id'), @partner_id, @seat_count,
+VALUES (@code, @user_id, @vertical, sqlc.narg('show_id'), sqlc.narg('event_session_id'), sqlc.narg('restaurant_slot_id'), sqlc.narg('travel_order_id'), sqlc.narg('partner_id'), @seat_count,
         @ticket_amount_paise, @ticket_gst_paise, @fee_paise, @fee_gst_paise, @total_paise, @hold_expires_at)
 RETURNING *;
 
@@ -191,13 +191,13 @@ WHERE b.id = @id AND b.user_id = @user_id;
 SELECT cancellation_policy FROM event_sessions WHERE id = @id;
 
 -- name: ListUserBookings :many
--- Every vertical together (movies, events, restaurant tables), newest first.
+-- Every vertical together (movies, events, restaurant tables, bus), newest first.
 SELECT b.id, b.code, b.vertical, b.status, b.seat_count, b.total_paise, b.created_at, b.hold_expires_at,
        t.starts_at, t.title, t.title AS movie_title, t.poster_url, t.venue_name, t.hall_name,
        (SELECT string_agg(bi.seat_label, ', ' ORDER BY bi.seat_label) FROM booking_items bi WHERE bi.booking_id = b.id)::text AS seats
 FROM bookings b
 JOIN booking_targets t ON t.target_id = b.target_id AND t.vertical = b.vertical
-WHERE b.user_id = @user_id AND b.status IN ('confirmed', 'cancelled', 'pending_payment')
+WHERE b.user_id = @user_id AND b.status IN ('confirmed', 'cancelled', 'pending_payment', 'processing')
 ORDER BY b.created_at DESC
 LIMIT 100;
 
@@ -218,7 +218,7 @@ SELECT b.id, b.code, b.vertical, b.status, b.ticket_status, b.seat_count, b.chec
        (SELECT string_agg(bi.seat_label, ', ' ORDER BY bi.seat_label) FROM booking_items bi WHERE bi.booking_id = b.id)::text AS seats
 FROM bookings b
 JOIN booking_targets t ON t.target_id = b.target_id AND t.vertical = b.vertical
-WHERE b.partner_id = @partner_id
+WHERE b.partner_id = @partner_id::uuid
   AND (b.id = sqlc.narg('id')::uuid OR b.code = sqlc.narg('code')::text);
 
 -- name: GetTicketForCheckin :one
@@ -238,7 +238,7 @@ WHERE bi.id = @id;
 WITH t AS (
     UPDATE booking_items bi SET ticket_status = 'used', checked_in_at = now(), checked_in_by = @by
     FROM bookings b
-    WHERE bi.id = @id AND bi.ticket_status = 'valid' AND b.id = bi.booking_id AND b.partner_id = @partner_id
+    WHERE bi.id = @id AND bi.ticket_status = 'valid' AND b.id = bi.booking_id AND b.partner_id = @partner_id::uuid
     RETURNING bi.booking_id, bi.checked_in_at
 ), bk AS (
     UPDATE bookings SET checked_in_at = COALESCE(bookings.checked_in_at, t.checked_in_at),
@@ -262,7 +262,7 @@ WITH t AS (
     UPDATE booking_items bi SET ticket_status = 'used', checked_in_at = now(), checked_in_by = @by
     FROM bookings b
     WHERE bi.booking_id = @booking_id AND bi.id = ANY(@ticket_ids::uuid[]) AND bi.ticket_status = 'valid'
-      AND b.id = bi.booking_id AND b.partner_id = @partner_id
+      AND b.id = bi.booking_id AND b.partner_id = @partner_id::uuid
     RETURNING bi.seat_label, bi.checked_in_at
 ), bk AS (
     UPDATE bookings SET checked_in_at = COALESCE(checked_in_at, now()), checked_in_by = COALESCE(checked_in_by, @by), updated_at = now()
@@ -291,7 +291,7 @@ ORDER BY t.starts_at;
 SELECT name FROM venues WHERE id = @id;
 
 -- name: GetBookingNotifyInfo :one
-SELECT b.id, b.code, b.vertical, b.user_id, b.status, b.ticket_status, b.seat_count, t.starts_at, t.ends_at,
+SELECT b.id, b.code, b.vertical, b.user_id, b.status, b.ticket_status, b.seat_count, b.travel_order_id, t.starts_at, t.ends_at,
        t.title, t.venue_name, t.venue_address, t.hall_name, u.phone AS user_phone,
        (SELECT string_agg(bi.seat_label, ', ' ORDER BY bi.seat_label) FROM booking_items bi WHERE bi.booking_id = b.id)::text AS seats
 FROM bookings b

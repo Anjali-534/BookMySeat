@@ -5535,6 +5535,694 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Travel feature flags (Bus / Flights tabs) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Features"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bus/cities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Cities with bus service (404 feature_disabled when the bus is off) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            cities: components["schemas"]["BusCity"][];
+                        };
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bus/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Buses from → to on a day (today to 60 days ahead) */
+        get: {
+            parameters: {
+                query: {
+                    from: string;
+                    to: string;
+                    date: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            from: string;
+                            to: string;
+                            /** Format: date */
+                            date: string;
+                            trips: components["schemas"]["BusTrip"][];
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bus/trips/{tripId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Seat map, boarding/dropping points, cancellation policy and the fee to show on the review screen */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    tripId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BusTripResponse"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bus/holds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Block the seats at the operator, create the pending booking and the payment order
+         * @description 409 fare_changed (details.old_fare_paise, details.new_fare_paise), 409 seats_unavailable, 409 bus_rejected, 409 trip_closed, 422 invalid_name / invalid_id / invalid_seat / seat_ladies_only / invalid_point, 503 bus_unavailable (supplier down or wallet low: no payment taken). After payment the booking is 'processing' until the ticket is issued.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BusHoldInput"];
+                };
+            };
+            responses: {
+                /** @description Held */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            booking: components["schemas"]["Booking"];
+                            checkout: components["schemas"]["Checkout"];
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/travel/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Travel orders (filter by status, e.g. needs_attention, or by booking code) */
+        get: {
+            parameters: {
+                query?: {
+                    status?: components["schemas"]["TravelOrderStatus"];
+                    code?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            orders: components["schemas"]["AdminTravelOrderRow"][];
+                            counts: {
+                                [key: string]: number;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/travel/orders/{orderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One order with its supplier calls and refunds (ID numbers masked) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orderId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            order: components["schemas"]["AdminTravelOrder"];
+                        };
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/travel/orders/{orderId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Settle an order waiting for a ticket - confirm (with the supplier's ticket number) or refund everything */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orderId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        action: "confirm" | "refund";
+                        ticket_ref?: string;
+                        pnr?: string;
+                        note: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            order: components["schemas"]["AdminTravelOrder"];
+                        };
+                    };
+                };
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/travel/orders/{orderId}/recheck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask the supplier now; settles the order if the answer is definite */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orderId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            order: components["schemas"]["AdminTravelOrder"];
+                        };
+                    };
+                };
+                409: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/travel/wallet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Supplier wallet balance, minimum and ledger */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AdminWallet"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/travel/wallet/topups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record a top-up made at the supplier */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: int64 */
+                        amount_paise: number;
+                        note: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AdminWallet"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/travel/fees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Convenience fee per travel vertical */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            fees: components["schemas"]["TravelFeeSetting"][];
+                            fee_gst_rate_bps: number;
+                            note: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/travel/fees/{vertical}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set a vertical's fee (per booking or per traveller; 18% GST is added on top) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    vertical: "bus" | "flight";
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        fee_mode: "per_booking" | "per_pax";
+                        /** Format: int64 */
+                        amount_paise: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            fee: components["schemas"]["TravelFeeSetting"];
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/travel/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run reconciliation now (also hourly in the worker) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            run: {
+                                run_id: number;
+                                checked: number;
+                                changed: number;
+                                errors: number;
+                                notes: components["schemas"]["ReconNote"][];
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/travel/reconciliation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The last 20 reconciliation runs */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            runs: components["schemas"]["ReconRun"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/travel/calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The last 100 supplier calls (no passenger data) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            calls: components["schemas"]["TravelCall"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5642,8 +6330,11 @@ export interface components {
         SeatCategory: string;
         /** @enum {string} */
         SeatStatus: "available" | "held" | "booked";
-        /** @enum {string} */
-        BookingStatus: "pending_payment" | "confirmed" | "expired" | "cancelled" | "released";
+        /**
+         * @description processing: paid, the operator's ticket is being issued (bus)
+         * @enum {string}
+         */
+        BookingStatus: "pending_payment" | "processing" | "confirmed" | "expired" | "cancelled" | "released";
         Movie: {
             /** Format: uuid */
             id: string;
@@ -5788,7 +6479,7 @@ export interface components {
             /** Format: int64 */
             amount_paise: number;
             /** @enum {string} */
-            reason: "user_cancel" | "show_cancelled" | "late_payment" | "duplicate_payment" | "amount_mismatch" | "admin";
+            reason: "user_cancel" | "show_cancelled" | "late_payment" | "duplicate_payment" | "amount_mismatch" | "admin" | "ticket_failed" | "operator_cancelled";
             /** @enum {string} */
             status: "pending" | "processing" | "processed" | "failed";
             /** Format: date-time */
@@ -5827,7 +6518,7 @@ export interface components {
             /** Format: date-time */
             cancelled_at: string | null;
             /** @enum {string|null} */
-            cancel_reason: "user" | "show_cancelled" | "late_payment" | "amount_mismatch" | "admin" | null;
+            cancel_reason: "user" | "show_cancelled" | "late_payment" | "amount_mismatch" | "admin" | "ticket_failed" | "operator_cancelled" | null;
             /** Format: date-time */
             checked_in_at: string | null;
             /** Format: date-time */
@@ -5867,7 +6558,7 @@ export interface components {
                  */
                 seat_id: string | null;
                 /** @enum {string} */
-                kind: "seat" | "ga_ticket" | "reservation";
+                kind: "seat" | "ga_ticket" | "reservation" | "bus_seat";
                 /** @description Seat label, ticket type, or 'Table for N' */
                 label: string;
                 /** @description Layout category, or ga for GA tickets */
@@ -5892,7 +6583,7 @@ export interface components {
                 /** Format: uuid */
                 ticket_id: string;
                 /** @enum {string} */
-                kind: "seat" | "ga_ticket" | "reservation";
+                kind: "seat" | "ga_ticket" | "reservation" | "bus_seat";
                 seat_label: string;
                 /** @enum {string} */
                 status: "none" | "valid" | "used" | "void";
@@ -5905,6 +6596,8 @@ export interface components {
             ticket_gst: components["schemas"]["GSTLine"][];
             /** @description Restaurant bookings only (the table: party, mode, status) */
             reservation?: components["schemas"]["BookingReservation"] | null;
+            /** @description Bus bookings only (the operator's ticket: PNR, passengers, points, fee, fare GST) */
+            bus?: components["schemas"]["BusBooking"] | null;
         };
         /** @description My Bookings row (movies, events and restaurant tables mixed, newest first) */
         BookingSummary: {
@@ -6098,8 +6791,317 @@ export interface components {
                 mode: components["schemas"]["ReservationMode"];
             };
         };
+        Features: {
+            /** @description FEATURE_BUS: show the Bus tab */
+            bus: boolean;
+            /** @description Always false until Phase 3B */
+            flights: boolean;
+        };
+        BusCity: {
+            id: string;
+            name: string;
+            state: string;
+            popular: boolean;
+        };
+        BusPoint: {
+            id: string;
+            name: string;
+            address: string;
+            landmark: string;
+            /** Format: date-time */
+            time: string;
+        };
+        /** @description Cancelling at least hours_before hours before departure costs charge_bps of the fare. Below the smallest tier: not cancellable. */
+        BusPolicyTier: {
+            hours_before: number;
+            charge_bps: number;
+        };
+        BusTrip: {
+            id: string;
+            operator: string;
+            bus_type: string;
+            ac: boolean;
+            sleeper: boolean;
+            origin: string;
+            destination: string;
+            /** Format: date-time */
+            departs_at: string;
+            /** Format: date-time */
+            arrives_at: string;
+            /** Format: int64 */
+            fare_from_paise: number;
+            seats_available: number;
+            rating: number;
+            amenities: string[];
+            boarding_points: components["schemas"]["BusPoint"][];
+            dropping_points: components["schemas"]["BusPoint"][];
+            cancellation_policy: components["schemas"]["BusPolicyTier"][];
+        };
+        BusSeat: {
+            id: string;
+            label: string;
+            /** @enum {string} */
+            deck: "lower" | "upper";
+            row: number;
+            col: number;
+            /** @enum {string} */
+            kind: "seater" | "sleeper";
+            /**
+             * Format: int64
+             * @description GST-inclusive, as the operator charges it
+             */
+            fare_paise: number;
+            available: boolean;
+            ladies_only: boolean;
+        };
+        BusLayout: {
+            trip: components["schemas"]["BusTrip"];
+            decks: number;
+            rows: number;
+            cols: number;
+            seats: components["schemas"]["BusSeat"][];
+        };
+        /** @description The visible convenience fee (never a markup on the fare), with 18% GST. Not refunded on customer cancellation; refunded in full when the operator cancels or the ticket can't be issued. */
+        TravelFee: {
+            /** @enum {string} */
+            fee_mode: "per_booking" | "per_pax";
+            /** Format: int64 */
+            fee_paise: number;
+            /** Format: int64 */
+            fee_gst_paise: number;
+            fee_gst_rate_bps: number;
+            note: string;
+        };
+        TravelFeeSetting: {
+            /** @enum {string} */
+            vertical: "bus" | "flight";
+            /** @enum {string} */
+            fee_mode: "per_booking" | "per_pax";
+            /** Format: int64 */
+            amount_paise: number;
+            /** Format: uuid */
+            updated_by: string | null;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        BusTripResponse: {
+            layout: components["schemas"]["BusLayout"];
+            fee_per_booking_example: components["schemas"]["TravelFee"];
+            fee_setting: {
+                /** @enum {string} */
+                fee_mode: "per_booking" | "per_pax";
+                /** Format: int64 */
+                amount_paise: number;
+                gst_rate_bps: number;
+                note: string;
+            };
+            max_seats: number;
+            id_proof_required: boolean;
+            hold_minutes: number;
+        };
+        BusPassengerInput: {
+            seat_id: string;
+            /** @description Exactly as on the traveller's ID */
+            name: string;
+            age: number;
+            /** @enum {string} */
+            gender: "M" | "F";
+            /** @enum {string} */
+            id_type?: "aadhaar" | "pan" | "passport" | "driving_licence" | "voter_id";
+            /** @description Sealed at rest; never returned (only the last 4 characters) */
+            id_number?: string;
+        };
+        BusHoldInput: {
+            trip_id: string;
+            boarding_point_id: string;
+            dropping_point_id: string;
+            passengers: components["schemas"]["BusPassengerInput"][];
+            /** @description Defaults to the account's phone */
+            contact_phone?: string;
+            /** Format: email */
+            contact_email?: string;
+            /**
+             * Format: int64
+             * @description The total seat fare the customer saw (the layout fares, or the new_fare_paise of a 409 fare_changed they accepted). Any other amount is 409 fare_changed with details.new_fare_paise; the supplier only ever charges the amount sent here
+             */
+            expected_fare_paise: number;
+        };
+        BusPassenger: {
+            seat_label: string;
+            name: string;
+            age: number;
+            /** @enum {string} */
+            gender: "M" | "F";
+            primary: boolean;
+            /** Format: int64 */
+            fare_paise: number;
+            id_type: string | null;
+            /** @description ••••1234: the full number is never returned */
+            id_masked: string | null;
+        };
+        FareGST: {
+            rate_bps: number;
+            /** Format: int64 */
+            gst_paise: number;
+            /** @enum {string} */
+            liable: "operator" | "platform" | "undetermined";
+        };
         /** @enum {string} */
-        Vertical: "movie" | "event" | "restaurant";
+        TravelOrderStatus: "held" | "expired" | "ticketing" | "confirmed" | "failed" | "needs_attention" | "cancelled" | "operator_cancelled";
+        BusBooking: {
+            /** Format: uuid */
+            order_id: string;
+            status: components["schemas"]["TravelOrderStatus"];
+            status_note: string;
+            operator: string;
+            bus_type: string;
+            origin: string;
+            destination: string;
+            /** Format: date-time */
+            departs_at: string;
+            /** Format: date-time */
+            arrives_at: string;
+            boarding_point: components["schemas"]["BusPoint"];
+            dropping_point: components["schemas"]["BusPoint"];
+            pnr: string | null;
+            ticket_ref: string | null;
+            passengers: components["schemas"]["BusPassenger"][];
+            contact_phone_masked: string | null;
+            /** Format: int64 */
+            fare_paise: number;
+            fee: components["schemas"]["TravelFee"];
+            /** @description TODO(CA): null until BUS_GST_LIABILITY is configured */
+            fare_gst: components["schemas"]["FareGST"] | null;
+            cancellation_policy: components["schemas"]["BusPolicyTier"][];
+            /** Format: int64 */
+            cancellation_charge_paise: number | null;
+            /** Format: int64 */
+            refund_paise: number | null;
+            pii_purged: boolean;
+        };
+        TravelCall: {
+            /** Format: int64 */
+            id: number;
+            /** Format: uuid */
+            order_id: string | null;
+            supplier: string;
+            op: string;
+            ref: string | null;
+            outcome: string;
+            error: string | null;
+            duration_ms: number;
+            /** Format: date-time */
+            created_at: string;
+        };
+        AdminTravelOrderRow: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["TravelOrderStatus"];
+            supplier: string;
+            operator_name: string;
+            origin: string;
+            destination: string;
+            /** Format: date-time */
+            departs_at: string;
+            /** Format: int64 */
+            fare_paise: number;
+            pnr: string | null;
+            ticket_ref: string | null;
+            attention_reason: string | null;
+            confirm_attempts: number;
+            status_checks: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: uuid */
+            booking_id: string;
+            code: string;
+            booking_status: components["schemas"]["BookingStatus"];
+            /** Format: int64 */
+            total_paise: number;
+            seat_count: number;
+        };
+        AdminTravelOrder: components["schemas"]["BusBooking"] & {
+            /** Format: uuid */
+            booking_id: string;
+            code: string;
+            booking_status: components["schemas"]["BookingStatus"];
+            /** Format: int64 */
+            total_paise: number;
+            supplier: string;
+            trip_id: string;
+            block_key: string;
+            /** Format: date-time */
+            block_expires_at: string;
+            /** @enum {string} */
+            operator_entity_type: "company" | "non_company" | "unknown";
+            gst: components["schemas"]["FareGST"];
+            /** Format: int64 */
+            supplier_net_paise: number;
+            confirm_attempts: number;
+            status_checks: number;
+            attention_reason: string | null;
+            last_error: string | null;
+            resolution_note: string | null;
+            /** Format: date-time */
+            created_at: string;
+            calls: components["schemas"]["TravelCall"][];
+            refunds: components["schemas"]["Refund"][];
+        };
+        WalletEntry: {
+            /** Format: int64 */
+            id: number;
+            supplier: string;
+            /** @enum {string} */
+            kind: "topup" | "ticket" | "refund" | "adjustment";
+            /**
+             * Format: int64
+             * @description + credit, - debit
+             */
+            amount_paise: number;
+            /** Format: uuid */
+            order_id: string | null;
+            /** Format: int64 */
+            supplier_balance_paise: number | null;
+            note: string;
+            /** Format: uuid */
+            created_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        AdminWallet: {
+            supplier: string;
+            /** Format: int64 */
+            min_balance_paise: number;
+            /** Format: int64 */
+            balance_paise: number | null;
+            balance_error?: string;
+            low: boolean;
+            ledger: components["schemas"]["WalletEntry"][];
+        };
+        ReconNote: {
+            /** Format: uuid */
+            order_id: string;
+            code: string;
+            from: string;
+            to: string;
+            detail: string;
+        };
+        ReconRun: {
+            /** Format: int64 */
+            id: number;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+            checked: number;
+            changed: number;
+            errors: number;
+            notes: components["schemas"]["ReconNote"][];
+        };
+        /** @enum {string} */
+        Vertical: "movie" | "event" | "restaurant" | "bus";
         /** @description A seat category defined by the seat layout itself (max 8 per layout). Movie layouts have classic, premium and recliner. */
         LayoutCategory: {
             id: components["schemas"]["SeatCategory"];
@@ -6894,7 +7896,11 @@ export interface components {
             certificate: string;
             genres: string[];
             languages: string[];
+            /** Format: date */
+            release_date: string;
             exact: boolean;
+            /** @description Release date ahead and no shows in this city yet. Show a "Coming soon" label and no booking button. */
+            coming_soon: boolean;
         };
         SearchEvent: {
             /** Format: uuid */

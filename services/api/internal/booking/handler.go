@@ -122,6 +122,7 @@ type BookingView struct {
 	Tickets           []TicketView     `json:"tickets"`       // one per admitted person, each with its own QR
 	TicketGST         []GSTLine        `json:"ticket_gst"`
 	Reservation       *ReservationView `json:"reservation"` // restaurant bookings only
+	Bus               *BusView         `json:"bus"`         // bus bookings only
 }
 
 // ReservationView is the table part of a restaurant booking. The deposit is
@@ -216,7 +217,8 @@ func (s *Service) View(ctx context.Context, userID, bookingID uuid.UUID) (Bookin
 	allUsed := len(items) > 0
 	for i, it := range items {
 		t := TicketView{TicketID: it.ID, Kind: it.ItemType, SeatLabel: it.SeatLabel, Status: it.TicketStatus, CheckedInAt: it.CheckedInAt}
-		if s.cfg.Signer != nil && b.Status == "confirmed" && (it.TicketStatus == "valid" || it.TicketStatus == "used") {
+		// Bus tickets are shown with the operator's PNR, not a gate QR.
+		if s.cfg.Signer != nil && b.Vertical != VerticalBus && b.Status == "confirmed" && (it.TicketStatus == "valid" || it.TicketStatus == "used") {
 			tok := s.cfg.Signer.Sign(it.ID, tickets.ExpiryFor(b.EndsAt))
 			t.QRToken = &tok
 		}
@@ -238,6 +240,11 @@ func (s *Service) View(ctx context.Context, userID, bookingID uuid.UUID) (Bookin
 			v.Reservation = &ReservationView{PartySize: r.PartySize, Mode: r.Mode, Status: r.Status, SpecialRequest: r.SpecialRequest,
 				DepositPerCoverPaise: r.DepositPerCoverPaise, DepositPaise: b.TicketAmountPaise, CancellationPolicy: r.CancellationPolicy,
 				ArrivedAt: r.ArrivedAt, SeatedAt: r.SeatedAt, NoShowAt: r.NoShowAt, RestaurantID: r.RestaurantID, SlotID: r.SlotID}
+		}
+	}
+	if b.Vertical == VerticalBus && b.TravelOrderID != nil {
+		if v.Bus, err = s.busView(ctx, *b.TravelOrderID); err != nil {
+			return BookingView{}, err
 		}
 	}
 	v.Cancellation, err = s.cancelQuote(ctx, s.q, db.Booking{ID: b.ID, Status: b.Status, Vertical: b.Vertical, TargetID: b.TargetID,

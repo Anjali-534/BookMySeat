@@ -1,6 +1,7 @@
 # BookMySeat
 
-Booking platform monorepo: movies, events and restaurant tables, plus search (Phase 2); bus and flights later.
+Booking platform monorepo: movies, events and restaurant tables, plus search (Phase 2); intercity buses through a
+supplier API (Phase 3A, behind `FEATURE_BUS`); flights later (Phase 3B).
 Brand name is a working name, changed in one place: [`packages/brand/brand.json`](packages/brand/brand.json).
 
 | Path | What | Port (dev) |
@@ -297,8 +298,13 @@ Cancelling voids every seat not yet scanned.
 
 Booking confirmed, booking cancelled, refund processed, and a reminder 2 hours before the show are written to the
 `notifications` outbox in the same transaction as the event; the worker sends them every 5 s:
-push via the Expo Push API to the user's registered devices (dead tokens are removed), and SMS/WhatsApp text to
-the worker console (dev logger; no provider yet). Reminders for cancelled bookings are skipped.
+push via the Expo Push API to the user's registered devices (dead tokens are removed), SMS through MSG91
+(`SMS_PROVIDER=msg91`: one DLT-registered template per notification kind, `MSG91_SMS_TEMPLATES`) and email through
+Resend (`EMAIL_PROVIDER=resend`, with the notification's id as Resend's idempotency key so a retry never sends twice).
+In dev the `log` providers print `DEV SMS/WhatsApp` / `DEV email` lines to the worker console instead; the API and
+the worker refuse to start with them outside dev/test. OTP codes go through the MSG91 OTP API with
+`MSG91_OTP_TEMPLATE_ID` (we generate, hash and verify the code; MSG91 only delivers it). A kind with no MSG91 template
+is marked failed in the outbox (the worker lists missing kinds at start). Reminders for cancelled bookings are skipped.
 
 ### Settlements, TCS and TDS
 
@@ -416,12 +422,62 @@ After a show ends the worker writes one settlement per show (partner panel → S
   titles (threshold **0.4**), so typos like "tidwater", "panir" or "papr lanturn" still match, while "chai" doesn't also
   return "chaat" and "hotel" doesn't return "… House". The threshold was measured with 36 queries on the demo data (see
   TESTING.md). Known limits: spelling variants of words that appear only in descriptions ("dosai", "golgappa") don't match,
-  and coming-soon movies (no shows yet) aren't searchable. It is rate limited per IP (60/min).
+  It is rate limited per IP (60/min).
+- **Coming-soon movies** (release date ahead and no bookable show in the city yet) are searchable too. They rank after
+  bookable movies and are labelled **Coming soon** with the release date; their page has no booking button.
 - **Approved content only:** the search columns are generated from the approved name/description, never from a pending
   revision, so a pending edit isn't searchable until an admin approves it (approval updates the row, which re-indexes it).
 - Web: `/search?city=noida` (linked from every city page); app: the **Search** tab. Recent searches are kept on the
   device only (localStorage on the web, SecureStore in the app; max 8, with *Clear*).
-- Home shows **Movies | Events | Restaurants**, with **Bus** and **Flights** as "Coming soon".
+- Home shows **Movies | Events | Restaurants**, plus **Bus** when `FEATURE_BUS` is on (`GET /api/v1/features`);
+  **Flights** stays "Coming soon" until Phase 3B.
+
+### Bus (Phase 3A), behind `FEATURE_BUS`
+
+Seats come from a bus inventory supplier (an aggregator such as SeatSeller or TBO) through the `bus.Provider` interface in
+`internal/travel/bus`. Only the **mock** supplier is built (`BUS_PROVIDER=mock`, dev/test only): invented operators
+(Saffron Line Travels, Neelgiri Express, …) on routes between 14 cities, 2+2 seaters and 2+1 sleepers with two decks,
+ladies-only seats, three cancellation policies, and switchable faults for tests. Real suppliers are Phase 3A.2: the
+contract suite (`internal/travel/bus/bustest`) runs against any provider and is ready for their sandbox credentials
+(`BUS_CONTRACT_PROVIDER`).
+
+- **Flag:** `FEATURE_BUS` empty means on in dev/test and off elsewhere; `true`/`false` forces it. When off, every
+  `/bus/*` and `/admin/travel/*` call returns 404 `feature_disabled` and the Bus tab shows "Coming soon".
+- **Customers:** web `/bus` (also linked from the city tabs and the home page), app Home → **Bus**. Search (today to
+  60 days ahead) → results with AC / sleeper / departure-time filters and sorting → seat map (decks, women-only seats),
+  boarding and dropping point → travellers (names **exactly as on the ID**; ID number optional unless the supplier needs
+  it) → review (fare, the convenience fee + 18% GST, the fee note and the operator's cancellation policy) → hold → pay.
+  If the supplier quotes a different fare, the hold returns 409 `fare_changed` with the new fare; the customer sees the
+  new total and confirms it before anything is charged.
+- **How a booking works:** a bus booking is an ordinary `bookings` row (vertical `bus`) linked to a `travel_orders`
+  row, so payments, webhooks, refunds and My Bookings are shared with the other verticals.
+  1. **Hold:** fresh layout check → the seats are **blocked at the supplier** → the supplier wallet must keep
+     `WALLET_MIN_BALANCE_PAISE` after the ticket (otherwise 503 and **no payment is taken**) → booking + Razorpay order.
+  2. **Paid:** the booking becomes `processing` ("Issuing ticket") and the worker's `bus_confirm` job asks the supplier
+     to ticket. The attempt is committed **before** the call; a retry after a crash asks the supplier's status first, so a
+     ticket is never bought twice.
+  3. **Ticketed:** booking confirmed with the operator's PNR (no gate QR), push + SMS, and a reminder 2 h before boarding.
+     **Refused:** full refund including the fee (`ticket_failed`). **Unknown** (timeout): status checks at 30 s, 1, 2, 5,
+     10 and 20 min, then the order goes to the admin **needs attention** queue.
+- **Fees:** a separate, visible convenience fee per vertical (`travel_fee_settings`: bus ₹49 per booking, flights ₹199
+  per traveller by default; admin → Travel → Fees), plus 18% GST. Never a markup on the fare. Not refunded when the
+  customer cancels (stated on the review screen and the ticket); refunded in full when the operator cancels or the
+  ticket can't be issued.
+- **Customer cancellation:** the operator's policy (share of the fare by hours before departure) is checked locally,
+  then the supplier's own quote and cancel. Refund = fare − the operator's charge; the fee is kept.
+- **Fare GST (TODO(CA)):** fares are GST-inclusive as the operator charges them. Each order stores the operator's legal
+  entity type (company / non-company / unknown, from supplier data), the GST inside the fare (`BUS_GST_RATE_BPS`, 5%)
+  and who is liable, from `BUS_GST_LIABILITY` (e.g. `company=operator,non_company=platform,unknown=platform`). Until
+  that switch is set, liability is `undetermined` and nothing is shown to customers; admins always see it.
+- **Reconciliation:** the worker compares open orders with the supplier every hour (`bus_reconcile`): operator
+  cancellations are refunded in full (`operator_cancelled`), stuck orders settled, mismatches flagged. Admin →
+  Travel → Reconciliation shows the runs and the recent supplier calls, and can run it now.
+- **Admin → Travel (bus):** orders with status counts and the needs-attention queue; an order's supplier calls, money and
+  travellers; **Recheck with supplier** and **Resolve** (confirm with the supplier's ticket number, or refund in full;
+  a note is required and audited); the supplier wallet (balance, minimum, ledger, record a top-up); fees.
+- **Traveller data:** ID numbers are sealed with AES-256-GCM (`TRAVEL_PII_KEY`, bound to the passenger row); every API
+  response, admin included, shows only `••••` + the last 4 characters. Supplier call logs never contain passenger data.
+  Names, ages and ID numbers are purged 90 days after arrival (`purge_travel_pii`, daily).
 
 ### Razorpay Route (delayed partner payouts), behind `RAZORPAY_ROUTE_ENABLED`
 
@@ -448,7 +504,7 @@ The linked account's own settlement schedule can still delay the money after rel
 
 | Variable | Required | Notes |
 |---|---|---|
-| `APP_ENV` | yes | `dev`, `staging` or `prod`. `SMS_PROVIDER=log` and `DEV_WEBHOOK_SIM` are refused outside dev. **Startup guard:** dev/test fallbacks (fake payments, the dev webhook simulator, keys derived from `JWT_SECRET`) are allowed only when the database host is `localhost`, `127.0.0.1` or `::1` and neither `RAILWAY_ENVIRONMENT` nor `RAILWAY_PROJECT_ID` is set; otherwise the API refuses to start and lists them |
+| `APP_ENV` | yes | `dev`, `staging` or `prod`. **Startup guard** (API and worker): dev/test fallbacks (`SMS_PROVIDER=log`, `EMAIL_PROVIDER=log`, fake payments, the dev webhook simulator, `BUS_PROVIDER=mock`, keys derived from `JWT_SECRET`) are refused outside dev/test, and allowed only when the database host is `localhost`, `127.0.0.1` or `::1` and neither `RAILWAY_ENVIRONMENT` nor `RAILWAY_PROJECT_ID` is set; otherwise the API refuses to start and lists them |
 | `PORT` | | default 8090 locally; Railway injects its own |
 | `DATABASE_URL` | yes | Railway: use the Postgres plugin's variable reference |
 | `REDIS_URL` | yes | Railway: use the Redis plugin's variable reference |
@@ -460,7 +516,11 @@ The linked account's own settlement schedule can still delay the money after rel
 | `ACCESS_TOKEN_TTL` / `REFRESH_TOKEN_TTL` | | 15m / 720h (30 days) |
 | `REFRESH_REUSE_GRACE` | | 20s: a just-rotated refresh token may be reused within this window (parallel requests); after that, reuse revokes the session |
 | `OTP_TTL`, `OTP_MAX_ATTEMPTS`, `OTP_LOCKOUT`, `OTP_RESEND_COOLDOWN`, `OTP_MAX_SENDS_PER_HOUR` | | 5m, 5, 15m, 30s, 5 |
-| `SMS_PROVIDER` | | `log` (dev only). MSG91 comes later behind the `SmsSender` interface |
+| `SMS_PROVIDER` | | `log` (dev/test only, default) or `msg91` (OTP codes and notification SMS) |
+| `MSG91_AUTH_KEY`, `MSG91_SENDER_ID`, `MSG91_OTP_TEMPLATE_ID` | with `msg91` | auth key; the 6-letter DLT header; the MSG91 OTP template (contains `##OTP##`) |
+| `MSG91_SMS_TEMPLATES` | with `msg91` | `kind=templateId,…`: one MSG91 template (linked to its DLT template) per notification kind, e.g. `booking_confirmed=…,refund_processed=…` (kinds listed in `.env.example`) |
+| `EMAIL_PROVIDER` | | `log` (dev/test only, default) or `resend` |
+| `RESEND_API_KEY`, `EMAIL_FROM` | with `resend` | the from-address's domain must be verified in Resend (SPF/DKIM) |
 | `PAYMENT_PROVIDER` | | `fake` (dev/test only, default) or `razorpay` |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | with `razorpay` | test keys outside prod |
 | `RAZORPAY_ROUTE_ENABLED` | | `false`. See "Razorpay Route" above |
@@ -470,8 +530,13 @@ The linked account's own settlement schedule can still delay the money after rel
 | `TDS_BASE` | | `excl_gst` (default) or `incl_gst` |
 | `QR_SIGNING_KEY` | prod/staging | Ed25519 seed (32 bytes, base64) for ticket QRs; dev derives one from `JWT_SECRET` |
 | `KYC_ENC_KEY` | prod/staging | AES-256 key (32 bytes, base64) for PAN and account numbers. The API refuses to start without it outside dev/test. Changing it makes stored values unreadable |
+| `TRAVEL_PII_KEY` | prod/staging | AES-256 key (32 bytes, base64) for travellers' ID numbers. Same rules as `KYC_ENC_KEY`: required outside dev/test, must decode to exactly 32 bytes |
+| `FEATURE_BUS`, `FEATURE_FLIGHTS` | | empty = on in dev/test, off elsewhere; `true`/`false` to force. Flights stays off until Phase 3B |
+| `BUS_PROVIDER` | with the bus on | `mock` (dev/test only). `seatseller` / `tbo` are Phase 3A.2 |
+| `WALLET_MIN_BALANCE_PAISE` | | 500000 (₹5,000): no bus payment is taken unless the supplier wallet keeps this much after the ticket |
+| `BUS_GST_RATE_BPS`, `BUS_GST_LIABILITY` | | 500 (5%) and empty (undetermined, not shown to customers). TODO(CA), see "Bus" above |
 | `PUSH_PROVIDER`, `EXPO_ACCESS_TOKEN` | | `expo` (default) or `log`; token only if Expo "enhanced push security" is on |
-| `SEED_ADMIN_PHONE`, `SEED_PARTNER_PHONE` | seed only | your own test numbers |
+| `SEED_ADMIN_PHONE`, `SEED_PARTNER_PHONE` | seed only | your own test numbers. The seed refuses to run unless `APP_ENV=dev` and the database is local (same host check as the startup guard) |
 | `TEST_DATABASE_URL`, `TEST_REDIS_URL` | tests only | |
 
 ### `apps/web`, `apps/partner`, `apps/admin` (`.env.local`; on Vercel, Project Settings)
@@ -519,12 +584,13 @@ launch. "Guarded" means the API or worker refuses to start with it outside dev.
 
 **Messages**
 
-- **OTP SMS:** `SMS_PROVIDER=log` prints the code (`DEV OTP …`) instead of sending it. Guarded: refused in staging/prod.
-  No real provider exists yet (`msg91` is planned), so **the API cannot start in staging/prod until one is built**.
-- **Notification SMS/WhatsApp and email** (booking confirmations, cancellations, refunds, KYC/bank notices, restaurant
-  alerts to partners): the worker always uses the dev loggers (`DEV SMS/WhatsApp`, `DEV email`). **Not guarded**: there is
-  no config switch yet, so a production worker would silently log instead of sending. Needs a provider (SMS/WhatsApp
-  templates registered under DLT rules, an email sender with SPF/DKIM) plus a startup guard.
+- **SMS (OTP and notifications):** MSG91 is built (`SMS_PROVIDER=msg91`); `log` prints instead and is guarded (API and
+  worker refuse it outside dev/test). Before launch: DLT registration (entity, the 6-letter header, one template per
+  notification kind plus the OTP template), the same templates on MSG91, and `MSG91_SMS_TEMPLATES` filled in. The MSG91
+  integration is tested against a stub server only, not yet against a live account.
+- **Email:** Resend is built (`EMAIL_PROVIDER=resend`); `log` is guarded. Before launch: verify the sending domain in
+  Resend (SPF/DKIM) and set `EMAIL_FROM`. Tested against a stub server only.
+- **WhatsApp:** not built. The dev logger's `DEV SMS/WhatsApp` label is historical; nothing is sent on WhatsApp.
 - **Push:** real (Expo Push API, `PUSH_PROVIDER=expo`); `PUSH_PROVIDER=log` prints instead (not guarded). Production needs
   the EAS project id, an FCM V1 key and APNs credentials, a production EAS build and `EXPO_ACCESS_TOKEN` if Expo's enhanced
   push security is on.
@@ -545,18 +611,21 @@ launch. "Guarded" means the API or worker refuses to start with it outside dev.
 - Movie ticket GST split (5% up to ₹100 before GST, else 18%), TCS 0.5%, TDS 0.1% and its base (`TDS_BASE`, default
   `excl_gst`).
 - GST invoices: the API returns the GST breakdown per booking, but no numbered tax invoice is generated or stored yet.
+- **Bus fare GST:** rate (`BUS_GST_RATE_BPS`, 5%) and who is liable per operator entity type (`BUS_GST_LIABILITY`, empty
+  = undetermined and hidden from customers). GST on the convenience fee is 18%.
 
 **Keys and secrets**
 
 - `JWT_SECRET`, `OTP_PEPPER`, `BFF_SHARED_SECRET`: placeholders are guarded outside dev.
-- `KYC_ENC_KEY` and `QR_SIGNING_KEY`: guarded (required outside dev; in dev they are derived from `JWT_SECRET`, and those
-  fallbacks only run on a local machine). There is no key rotation: changing `KYC_ENC_KEY` makes stored PAN/account
-  numbers unreadable and changing `QR_SIGNING_KEY` invalidates issued QR codes, so back both up somewhere safe.
+- `KYC_ENC_KEY`, `TRAVEL_PII_KEY` and `QR_SIGNING_KEY`: guarded (required outside dev; in dev they are derived from
+  `JWT_SECRET`, and those fallbacks only run on a local machine). There is no key rotation: changing `KYC_ENC_KEY` or
+  `TRAVEL_PII_KEY` makes stored PAN/account/traveller ID numbers unreadable and changing `QR_SIGNING_KEY` invalidates
+  issued QR codes, so back them up somewhere safe.
 
 **Data and operations**
 
-- **Demo seed:** `cmd/seed` creates a demo admin, a demo partner with invented, pre-approved KYC and demo content. It has
-  **no production guard**: never run it against a production database.
+- **Demo seed:** `cmd/seed` creates a demo admin, a demo partner with invented, pre-approved KYC and demo content. Guarded:
+  it refuses to run unless `APP_ENV=dev` and the database host is local (and no Railway variables are set).
 - **KYC review is manual** (an admin compares the documents); there is no automated PAN or bank-account (penny-drop) check.
 - No error tracking, uptime monitoring or alerting is set up, and no database backup schedule is configured in this repo.
 - `CORS_ALLOWED_ORIGINS` and `TRUSTED_PROXIES` (or `BFF_SHARED_SECRET`) must be set for the real domains.
@@ -565,10 +634,20 @@ launch. "Guarded" means the API or worker refuses to start with it outside dev.
 - The brand name is a working name (`packages/brand/brand.json`).
 - Customer-facing legal pages (terms, privacy policy, cancellation and refund policy) don't exist yet.
 
+**Travel (bus)**
+
+- Only the mock supplier exists (`BUS_PROVIDER=mock`, guarded). A real aggregator (SeatSeller or TBO) needs a commercial
+  agreement, sandbox credentials, the contract suite passing against the sandbox, then live credentials and a funded,
+  monitored wallet (`WALLET_MIN_BALANCE_PAISE`).
+- `FEATURE_BUS` is off by default outside dev/test; turn it on only once the above is done.
+- Someone must watch the admin **needs attention** queue (paid orders whose ticket status is unknown) and the hourly
+  reconciliation; there is no alerting yet.
+- The customer-facing bus terms (operator's policy, fee non-refundable on cancellation) need legal review.
+
 **Product decisions still open**
 
 - The partner Today view polls every 10 s (fine at launch scale; SSE later if needed).
-- Search: coming-soon movies aren't searchable; dish-name spelling variants only match in titles.
+- Search: dish-name spelling variants only match in titles.
 
 ## Deploying (later)
 

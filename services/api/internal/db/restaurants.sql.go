@@ -439,7 +439,7 @@ SELECT r.booking_id, r.restaurant_id, r.slot_id, r.user_id, r.party_size, r.mode
 FROM reservations r
 JOIN bookings b          ON b.id = r.booking_id
 JOIN restaurant_slots rs ON rs.id = r.slot_id
-WHERE r.booking_id = $1 AND b.partner_id = $2
+WHERE r.booking_id = $1 AND b.partner_id = $2::uuid
 FOR UPDATE OF r
 `
 
@@ -813,19 +813,19 @@ WHERE b.id = $1
 `
 
 type GetReservationNotifyInfoRow struct {
-	ID                uuid.UUID `json:"id"`
-	Code              string    `json:"code"`
-	PartnerID         uuid.UUID `json:"partner_id"`
-	Status            string    `json:"status"`
-	TicketAmountPaise int64     `json:"ticket_amount_paise"`
-	PartnerNetPaise   int64     `json:"partner_net_paise"`
-	PartySize         int32     `json:"party_size"`
-	Mode              string    `json:"mode"`
-	SpecialRequest    string    `json:"special_request"`
-	StartsAt          time.Time `json:"starts_at"`
-	RestaurantName    string    `json:"restaurant_name"`
-	RestaurantID      uuid.UUID `json:"restaurant_id"`
-	GuestName         string    `json:"guest_name"`
+	ID                uuid.UUID  `json:"id"`
+	Code              string     `json:"code"`
+	PartnerID         *uuid.UUID `json:"partner_id"`
+	Status            string     `json:"status"`
+	TicketAmountPaise int64      `json:"ticket_amount_paise"`
+	PartnerNetPaise   int64      `json:"partner_net_paise"`
+	PartySize         int32      `json:"party_size"`
+	Mode              string     `json:"mode"`
+	SpecialRequest    string     `json:"special_request"`
+	StartsAt          time.Time  `json:"starts_at"`
+	RestaurantName    string     `json:"restaurant_name"`
+	RestaurantID      uuid.UUID  `json:"restaurant_id"`
+	GuestName         string     `json:"guest_name"`
 }
 
 func (q *Queries) GetReservationNotifyInfo(ctx context.Context, id uuid.UUID) (GetReservationNotifyInfoRow, error) {
@@ -1511,7 +1511,7 @@ FROM reservations r
 JOIN bookings b          ON b.id = r.booking_id
 JOIN restaurant_slots rs ON rs.id = r.slot_id
 JOIN users u             ON u.id = b.user_id
-WHERE r.restaurant_id = $1 AND b.partner_id = $2
+WHERE r.restaurant_id = $1 AND b.partner_id = $2::uuid
   AND b.status IN ('confirmed', 'cancelled')
   AND rs.starts_at >= $3 AND rs.starts_at < $4
 ORDER BY rs.starts_at, b.created_at

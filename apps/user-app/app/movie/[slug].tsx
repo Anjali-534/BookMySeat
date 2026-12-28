@@ -7,6 +7,7 @@ import {
   formatDuration,
   formatPaise,
   formatShowTime,
+  isComingSoon,
   type Movie,
   type VenueShows,
 } from "@bookmyseat/types";
@@ -60,6 +61,11 @@ export default function MovieScreen() {
               {movie.certificate} · {formatDuration(movie.duration_min)} · {movie.genres.join(", ")}
             </Text>
             <Text style={type.caption}>{movie.languages.join(", ")}</Text>
+            {isComingSoon(movie.release_date) && (
+              <Text style={[type.caption, { marginTop: spacing.xs, fontWeight: "600", color: colors.primary }]}>
+                Coming soon · Releases {formatDateOnly(movie.release_date)}
+              </Text>
+            )}
           </View>
         </View>
       )}
@@ -89,7 +95,11 @@ export default function MovieScreen() {
       {venues === null ? (
         <ActivityIndicator style={{ marginTop: spacing.xl }} color={colors.primary} />
       ) : venues.length === 0 ? (
-        <Text style={[type.caption, { marginTop: spacing.lg }]}>No shows in {city?.name} on this date.</Text>
+        <Text style={[type.caption, { marginTop: spacing.lg }]}>
+          {movie && isComingSoon(movie.release_date) && dates.length === 0
+            ? `Coming soon. Bookings open once cinemas in ${city?.name ?? "your city"} list shows.`
+            : `No shows in ${city?.name} on this date.`}
+        </Text>
       ) : (
         venues.map((v) => (
           <View key={v.venue_id} style={{ marginTop: spacing.lg, padding: spacing.lg, backgroundColor: colors.surface, borderRadius: radius.card, borderWidth: 1, borderColor: colors.line }}>

@@ -38,6 +38,9 @@ func (s *Service) ExpireHolds(ctx context.Context) (int, error) {
 		if err := gaAdjust(ctx, q, ids, q.ReleaseGAReserved, nil); err != nil {
 			return err
 		}
+		if err := q.ExpireTravelOrdersForBookings(ctx, ids); err != nil {
+			return err
+		}
 		return coverAdjust(ctx, q, ids, releaseCovers(q), nil)
 	})
 	if err == nil {

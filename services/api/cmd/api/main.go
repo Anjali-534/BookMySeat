@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Anjali-534/bookmyseat/services/api/internal/auth"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/config"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/messaging"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/platform/logx"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/platform/store"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/server"
@@ -45,15 +45,13 @@ func run() error {
 	}
 	defer rdb.Close()
 
-	var sms auth.SmsSender
-	switch cfg.SMSProvider {
-	case "log":
-		sms = auth.LogSender{Log: log}
-	default:
-		return fmt.Errorf("SMS_PROVIDER %q not implemented yet (MSG91 comes later)", cfg.SMSProvider)
+	senders, err := messaging.FromConfig(cfg, log)
+	if err != nil {
+		return err
 	}
+	log.Info("messaging", "sms", cfg.SMSProvider, "email", cfg.EmailProvider)
 
-	engine, err := server.New(server.Deps{Cfg: cfg, Log: log, Pool: pool, Redis: rdb, SMS: sms, Stop: ctx.Done()}, server.DefaultAuthRateLimits)
+	engine, err := server.New(server.Deps{Cfg: cfg, Log: log, Pool: pool, Redis: rdb, SMS: senders.OTP, Stop: ctx.Done()}, server.DefaultAuthRateLimits)
 	if err != nil {
 		return err
 	}

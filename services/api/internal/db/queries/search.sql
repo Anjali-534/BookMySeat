@@ -8,22 +8,33 @@
 -- Events and restaurants are searched on their rows, i.e. approved content
 -- only (pending revisions live elsewhere).
 
+-- Movies: bookable in the city (upcoming shows there) or coming soon (release
+-- date ahead, no shows here yet). Coming-soon movies are flagged so the apps
+-- label them and show no booking button. Bookable ones rank first.
 -- name: SearchMovies :many
-SELECT m.id, m.slug, m.title, m.poster_url, m.certificate, m.genres, m.languages,
-       (lower(m.title) = @q::text)::bool AS exact
-FROM movies m
-WHERE m.status = 'active'
-  AND (m.search_tsv @@ to_tsquery('simple', @tsq::text) OR (@fuzzy::bool AND @q::text <% lower(m.title)))
-  AND EXISTS (SELECT 1 FROM shows s
-              JOIN screens sc ON sc.id = s.screen_id
-              JOIN venues v   ON v.id = sc.venue_id AND v.city_id = @city_id AND v.status = 'active'
-              JOIN partners p ON p.id = s.partner_id AND p.status = 'approved'
-              WHERE s.movie_id = m.id AND s.status = 'scheduled' AND s.starts_at > now())
-ORDER BY (lower(m.title) = @q::text) DESC,
-         (lower(m.title) LIKE @q::text || '%') DESC,
-         ts_rank(m.search_tsv, to_tsquery('simple', @tsq::text)) DESC,
-         word_similarity(@q::text, lower(m.title)) DESC,
-         m.title
+WITH hits AS (
+    SELECT m.id, m.slug, m.title, m.poster_url, m.certificate, m.genres, m.languages, m.release_date, m.search_tsv,
+           EXISTS (SELECT 1 FROM shows s
+                   JOIN screens sc ON sc.id = s.screen_id
+                   JOIN venues v   ON v.id = sc.venue_id AND v.city_id = @city_id AND v.status = 'active'
+                   JOIN partners p ON p.id = s.partner_id AND p.status = 'approved'
+                   WHERE s.movie_id = m.id AND s.status = 'scheduled' AND s.starts_at > now()) AS bookable
+    FROM movies m
+    WHERE m.status = 'active'
+      AND (m.search_tsv @@ to_tsquery('simple', @tsq::text) OR (@fuzzy::bool AND @q::text <% lower(m.title)))
+)
+SELECT h.id, h.slug, h.title, h.poster_url, h.certificate, h.genres, h.languages,
+       to_char(h.release_date, 'YYYY-MM-DD')::text AS release_date,
+       (lower(h.title) = @q::text)::bool AS exact,
+       (NOT h.bookable)::bool AS coming_soon
+FROM hits h
+WHERE h.bookable OR h.release_date > current_date
+ORDER BY (lower(h.title) = @q::text) DESC,
+         h.bookable DESC,
+         (lower(h.title) LIKE @q::text || '%') DESC,
+         ts_rank(h.search_tsv, to_tsquery('simple', @tsq::text)) DESC,
+         word_similarity(@q::text, lower(h.title)) DESC,
+         h.title
 LIMIT @lim::int;
 
 -- name: SearchEvents :many

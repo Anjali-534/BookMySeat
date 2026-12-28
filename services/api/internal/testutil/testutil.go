@@ -230,7 +230,10 @@ INSERT INTO cuisines (slug, name, sort, active) VALUES
 	('continental', 'Continental', 6, true), ('cafe', 'Cafe', 7, true), ('street-food', 'Street Food', 8, true),
 	('biryani', 'Biryani', 9, true), ('desserts', 'Desserts', 10, true), ('bakery', 'Bakery', 11, true),
 	('healthy', 'Healthy', 12, true), ('mexican', 'Mexican', 13, true), ('japanese', 'Japanese', 14, true), ('thai', 'Thai', 15, true)
-	ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, sort = EXCLUDED.sort, active = true`
+	ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, sort = EXCLUDED.sort, active = true;
+-- travel_fee_settings references users, so the TRUNCATE empties it: seed it again.
+INSERT INTO travel_fee_settings (vertical, fee_mode, amount_paise) VALUES ('bus', 'per_booking', 4900), ('flight', 'per_pax', 19900)
+	ON CONFLICT (vertical) DO UPDATE SET fee_mode = EXCLUDED.fee_mode, amount_paise = EXCLUDED.amount_paise, updated_by = NULL`
 
 // dropStale removes package databases left behind by crashed or killed test
 // runs (older than 2 hours, so a run in progress is never touched).

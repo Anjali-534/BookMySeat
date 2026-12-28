@@ -96,6 +96,29 @@ export type SearchMovie = Schemas["SearchMovie"];
 export type SearchEvent = Schemas["SearchEvent"];
 export type SearchRestaurant = Schemas["SearchRestaurant"];
 export type RestaurantReviewItem = Schemas["RestaurantReviewItem"];
+export type Features = Schemas["Features"];
+export type BusCity = Schemas["BusCity"];
+export type BusPoint = Schemas["BusPoint"];
+export type BusPolicyTier = Schemas["BusPolicyTier"];
+export type BusTrip = Schemas["BusTrip"];
+export type BusSeat = Schemas["BusSeat"];
+export type BusLayout = Schemas["BusLayout"];
+export type TravelFee = Schemas["TravelFee"];
+export type TravelFeeSetting = Schemas["TravelFeeSetting"];
+export type BusTripResponse = Schemas["BusTripResponse"];
+export type BusPassengerInput = Schemas["BusPassengerInput"];
+export type BusHoldInput = Schemas["BusHoldInput"];
+export type BusPassenger = Schemas["BusPassenger"];
+export type FareGST = Schemas["FareGST"];
+export type TravelOrderStatus = Schemas["TravelOrderStatus"];
+export type BusBooking = Schemas["BusBooking"];
+export type TravelCall = Schemas["TravelCall"];
+export type AdminTravelOrderRow = Schemas["AdminTravelOrderRow"];
+export type AdminTravelOrder = Schemas["AdminTravelOrder"];
+export type WalletEntry = Schemas["WalletEntry"];
+export type AdminWallet = Schemas["AdminWallet"];
+export type ReconNote = Schemas["ReconNote"];
+export type ReconRun = Schemas["ReconRun"];
 
 /** "18%" from basis points. */
 export const gstRateLabel = (bps: number) => `${bps / 100}%`;
@@ -150,6 +173,16 @@ export function formatDateOnly(ymd: string): string {
   return new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(
     new Date(Date.UTC(y, m - 1, d)),
   );
+}
+
+/** Today's date in IST as YYYY-MM-DD. */
+export function todayIST(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: IST, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+/** True when a YYYY-MM-DD release date is still ahead (the movie is "coming soon"). */
+export function isComingSoon(releaseDate: string, now: Date = new Date()): boolean {
+  return releaseDate.slice(0, 10) > todayIST(now);
 }
 
 export function formatDuration(min: number): string {
@@ -209,7 +242,10 @@ export function minutesLabel(m: number): string {
 /** "Table for 2" (matches the API's booking line). */
 export const tableLabel = (n: number) => `Table for ${n}`;
 
-/** The verticals on the home screen. Bus and Flights are placeholders. */
+/**
+ * The verticals on the home screen. Bus and Flights are behind feature flags
+ * (GET /api/v1/features): use verticalReady() to decide whether to link them.
+ */
 export const HOME_VERTICALS = [
   { key: "movies", label: "Movies", ready: true },
   { key: "events", label: "Events", ready: true },
@@ -218,8 +254,98 @@ export const HOME_VERTICALS = [
   { key: "flights", label: "Flights", ready: false },
 ] as const;
 
+/** True when a home vertical can be opened: always for the ready ones, by flag for Bus / Flights. */
+export function verticalReady(v: (typeof HOME_VERTICALS)[number], features?: Features | null): boolean {
+  if (v.ready) return true;
+  if (v.key === "bus") return !!features?.bus;
+  if (v.key === "flights") return !!features?.flights;
+  return false;
+}
+
+// ---------- travel (bus) ----------
+
+/** GST on the convenience fee (pricing.FeeGSTBps). */
+export const FEE_GST_BPS = 1800;
+/** Bus search window: today to this many days ahead (IST), as the API enforces. */
+export const BUS_MAX_ADVANCE_DAYS = 60;
+
+/** bps of an amount, rounded half-up to the paisa (pricing.PctOf). */
+function pctOf(amount: number, bps: number): number {
+  return amount <= 0 || bps <= 0 ? 0 : Math.floor((amount * bps + 5000) / 10000);
+}
+
+/**
+ * The convenience fee and its GST for n travellers, exactly like the API's
+ * travel.ComputeFee. Display only: the hold's numbers are authoritative.
+ */
+export function travelFeePreview(setting: { fee_mode: "per_booking" | "per_pax"; amount_paise: number }, pax: number) {
+  const fee = setting.fee_mode === "per_pax" ? setting.amount_paise * pax : setting.amount_paise;
+  return { fee, gst: pctOf(fee, FEE_GST_BPS) };
+}
+
+/** "8h 35m" between two instants. */
+export function tripDuration(departsAt: string, arrivesAt: string): string {
+  return formatDuration(Math.max(0, Math.round((Date.parse(arrivesAt) - Date.parse(departsAt)) / 60000)));
+}
+
+/** Hour of day (0-23) in IST. */
+export function istHour(iso: string): number {
+  return Number(new Intl.DateTimeFormat("en-GB", { timeZone: IST, hour: "2-digit", hourCycle: "h23" }).format(new Date(iso)));
+}
+
+/** Bus departure-time filter buckets (IST). */
+export const DEPARTURE_WINDOWS = [
+  { key: "early", label: "Before 6 AM", from: 0, to: 6 },
+  { key: "morning", label: "6 AM to 12 PM", from: 6, to: 12 },
+  { key: "afternoon", label: "12 PM to 6 PM", from: 12, to: 18 },
+  { key: "night", label: "After 6 PM", from: 18, to: 24 },
+] as const;
+
+const pct = (bps: number) => `${bps / 100}%`;
+const hrs = (h: number) => `${h} hour${h === 1 ? "" : "s"}`;
+
+/**
+ * A bus cancellation policy as lines, most generous first:
+ * "24 hours or more before departure: 10% of the fare", …, "Less than 6 hours before departure: not cancellable".
+ */
+export function busPolicyLines(tiers: readonly BusPolicyTier[]): string[] {
+  const t = [...tiers].sort((a, b) => b.hours_before - a.hours_before);
+  if (t.length === 0) return ["This ticket can't be cancelled."];
+  const lines = t.map((x, i) => {
+    const charge = x.charge_bps === 0 ? "free" : `${pct(x.charge_bps)} of the fare`;
+    if (i === 0) return `${hrs(x.hours_before)} or more before departure: ${charge}`;
+    return `${x.hours_before} to ${hrs(t[i - 1]!.hours_before)} before departure: ${charge}`;
+  });
+  const min = t[t.length - 1]!.hours_before;
+  if (min > 0) lines.push(`Less than ${hrs(min)} before departure: not cancellable`);
+  return lines;
+}
+
+export const ID_TYPE_LABELS: Record<NonNullable<BusPassengerInput["id_type"]>, string> = {
+  aadhaar: "Aadhaar",
+  pan: "PAN",
+  passport: "Passport",
+  driving_licence: "Driving licence",
+  voter_id: "Voter ID",
+};
+
+export const TRAVEL_ORDER_STATUS_LABELS: Record<TravelOrderStatus, string> = {
+  held: "Held",
+  expired: "Expired",
+  ticketing: "Issuing ticket",
+  confirmed: "Ticketed",
+  failed: "Failed",
+  needs_attention: "Needs attention",
+  cancelled: "Cancelled",
+  operator_cancelled: "Cancelled by operator",
+};
+
+/** Label for a booking's vertical in lists. */
+export const VERTICAL_LABELS: Record<Vertical, string> = { movie: "Movie", event: "Event", restaurant: "Table", bus: "Bus" };
+
 export const BOOKING_STATUS_LABELS: Record<BookingStatus, string> = {
   pending_payment: "Payment pending",
+  processing: "Issuing ticket",
   confirmed: "Confirmed",
   expired: "Expired",
   cancelled: "Cancelled",
