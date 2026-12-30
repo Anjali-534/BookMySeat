@@ -2,6 +2,7 @@ import Link from "next/link";
 import { brand } from "@bookmyseat/brand";
 import { requireUser } from "@bookmyseat/web-core/server";
 import { LogoutButton } from "@bookmyseat/web-core/client";
+import { AlertsNavLink } from "@/components/Alerts";
 import { authConfig } from "@/lib/auth-config";
 
 // Protected admin layout: non-admins see a refusal instead of the panel.
@@ -31,7 +32,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     { href: "/dashboard/banners", label: "Banners" },
     { href: "/dashboard/bookings", label: "Bookings" },
     { href: "/dashboard/settlements", label: "Settlements" },
-    { href: "/dashboard/travel", label: "Travel (bus)" },
+    { href: "/dashboard/travel", label: "Travel" },
   ];
   return (
     <div className="flex min-h-dvh flex-col sm:flex-row">
@@ -40,6 +41,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           <Link href="/dashboard" className="font-semibold">{brand.adminPanelName}</Link>
         </div>
         <nav className="flex gap-1 overflow-x-auto px-2 pb-3 text-sm sm:flex-col sm:pb-0">
+          <AlertsNavLink />
           {nav.map((n) => (
             <Link key={n.href} href={n.href} className="whitespace-nowrap rounded-btn px-3 py-2 text-primary-fg/80 hover:bg-white/10 hover:text-primary-fg">
               {n.label}

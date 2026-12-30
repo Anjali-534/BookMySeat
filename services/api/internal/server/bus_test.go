@@ -156,7 +156,7 @@ func busTotal(fare int64) float64 { return float64(fare + 4900 + 882) } // defau
 // ---------- flags & search ----------
 
 func TestBusFeatureFlagOff(t *testing.T) {
-	b := newBookingEnv(t, func(c *config.Config) { c.FeatureBus = "false" })
+	b := newBookingEnv(t, func(c *config.Config) { c.FeatureBus, c.FeatureFlights = "false", "false" })
 	r := b.do("GET", "/api/v1/features", nil, nil)
 	require.Equal(t, 200, r.Code)
 	assert.Equal(t, false, r.Body["bus"])
@@ -173,7 +173,7 @@ func TestBusSearchAndTrip(t *testing.T) {
 	b := newBookingEnv(t, nil)
 	r := b.do("GET", "/api/v1/features", nil, nil)
 	assert.Equal(t, true, r.Body["bus"], "on in dev/test by default")
-	assert.Equal(t, false, r.Body["flights"], "flights arrive in Phase 3B")
+	assert.Equal(t, true, r.Body["flights"])
 
 	r = b.do("GET", "/api/v1/bus/cities", nil, nil)
 	require.Equal(t, 200, r.Code)
@@ -533,14 +533,14 @@ func TestBusReconciliation(t *testing.T) {
 	require.NoError(t, err)
 	b.exec("UPDATE jobs SET done_at = now() WHERE kind = 'bus_confirm'") // the job was lost
 	b.exec("UPDATE travel_orders SET updated_at = now() - interval '11 minutes' WHERE id = $1", o2.ID)
-	sum, err := b.svc.ReconcileBus(ctx)
+	sum, err := b.svc.ReconcileTravel(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 1, sum.Changed, "%+v", sum.Notes)
 	assert.Equal(t, "confirmed", b.booking(u, h2.bookingID)["status"])
 	assert.Equal(t, 1, b.busMock.ConfirmCount(ctx, o2.BlockKey))
 
 	// Nothing left to change.
-	sum, err = b.svc.ReconcileBus(ctx)
+	sum, err = b.svc.ReconcileTravel(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, sum.Changed)
 	runs := b.do("GET", "/api/v1/admin/travel/reconciliation", nil, bearer(adm.Access))

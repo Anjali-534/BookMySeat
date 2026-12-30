@@ -1,17 +1,18 @@
 import Link from "next/link";
-import { formatPaise, formatShowDate, formatShowTime, TRAVEL_ORDER_STATUS_LABELS, type TravelOrderStatus } from "@bookmyseat/types";
+import { formatPaise, formatShowDate, formatShowTime, TRAVEL_ORDER_STATUS_LABELS, VERTICAL_LABELS, type TravelOrderStatus } from "@bookmyseat/types";
 import { serverApi } from "@bookmyseat/web-core/server";
 import { authConfig } from "@/lib/auth-config";
-import { BusOff } from "./off";
+import { TravelOff } from "./off";
 
 export const metadata = { title: "Travel orders" };
 
-type Props = { searchParams: Promise<{ status?: string; code?: string }> };
+type Props = { searchParams: Promise<{ status?: string; code?: string; vertical?: string }> };
 
-const ORDER: TravelOrderStatus[] = ["needs_attention", "ticketing", "held", "confirmed", "failed", "cancelled", "operator_cancelled", "expired"];
+const ORDER: TravelOrderStatus[] = ["needs_attention", "ticketing", "fare_changed", "held", "confirmed", "failed", "cancelled", "operator_cancelled", "expired"];
 const TONE: Partial<Record<TravelOrderStatus, string>> = {
   needs_attention: "bg-danger/10 text-danger",
   ticketing: "bg-warning/10 text-warning",
+  fare_changed: "bg-warning/10 text-warning",
   confirmed: "bg-success/10 text-success",
 };
 
@@ -19,9 +20,14 @@ export default async function TravelOrdersPage({ searchParams }: Props) {
   const sp = await searchParams;
   const status = ORDER.includes(sp.status as TravelOrderStatus) ? (sp.status as TravelOrderStatus) : undefined;
   const code = sp.code?.trim() || undefined;
+  const vertical = sp.vertical === "bus" || sp.vertical === "flight" ? sp.vertical : undefined;
+  const href = (p: { status?: string; vertical?: string }) => {
+    const q = new URLSearchParams(Object.entries(p).filter((e): e is [string, string] => !!e[1])).toString();
+    return `/dashboard/travel${q ? `?${q}` : ""}`;
+  };
   const api = await serverApi(authConfig);
-  const { data, response } = await api.GET("/api/v1/admin/travel/orders", { params: { query: { status, code } } });
-  if (response.status === 404) return <BusOff />;
+  const { data, response } = await api.GET("/api/v1/admin/travel/orders", { params: { query: { status, code, vertical } } });
+  if (response.status === 404) return <TravelOff />;
   const orders = data?.orders ?? [];
   const counts = data?.counts ?? {};
   const chip = (on: boolean) => `rounded-full border px-3 py-1 text-xs ${on ? "border-ink bg-ink text-surface" : "border-line bg-surface hover:border-ink"}`;
@@ -32,6 +38,7 @@ export default async function TravelOrdersPage({ searchParams }: Props) {
         <h1 className="text-xl font-semibold">Travel orders</h1>
         <form className="flex gap-2">
           {status && <input type="hidden" name="status" value={status} />}
+          {vertical && <input type="hidden" name="vertical" value={vertical} />}
           <input name="code" defaultValue={code} placeholder="Booking code (BKS…)" className="rounded-btn border border-line bg-surface px-3 py-1.5 text-sm" />
           <button className="rounded-btn bg-primary px-3 py-1.5 text-sm text-primary-fg">Find</button>
         </form>
@@ -41,10 +48,15 @@ export default async function TravelOrdersPage({ searchParams }: Props) {
           {counts.needs_attention} {counts.needs_attention === 1 ? "order needs" : "orders need"} attention: paid, but the ticket status is unknown. Review now →
         </Link>
       )}
-      <div className="flex flex-wrap gap-2">
-        <Link href="/dashboard/travel" className={chip(!status)}>All</Link>
+      <div className="flex flex-wrap gap-2" aria-label="Kind of travel">
+        <Link href={href({ status })} className={chip(!vertical)}>Buses and flights</Link>
+        <Link href={href({ status, vertical: "bus" })} className={chip(vertical === "bus")}>Buses</Link>
+        <Link href={href({ status, vertical: "flight" })} className={chip(vertical === "flight")}>Flights</Link>
+      </div>
+      <div className="flex flex-wrap gap-2" aria-label="Status">
+        <Link href={href({ vertical })} className={chip(!status)}>All</Link>
         {ORDER.map((s) => (
-          <Link key={s} href={`/dashboard/travel?status=${s}`} className={chip(status === s)}>
+          <Link key={s} href={href({ status: s, vertical })} className={chip(status === s)}>
             {TRAVEL_ORDER_STATUS_LABELS[s]} · {counts[s] ?? 0}
           </Link>
         ))}
@@ -71,7 +83,7 @@ export default async function TravelOrdersPage({ searchParams }: Props) {
               <tr key={o.id} className="align-top">
                 <td className="px-3 py-2">
                   <Link href={`/dashboard/travel/${o.id}`} className="font-mono text-primary">{o.code}</Link>
-                  <span className="block text-xs text-muted">{o.seat_count} {o.seat_count === 1 ? "seat" : "seats"}</span>
+                  <span className="block text-xs text-muted">{VERTICAL_LABELS[o.vertical]} · {o.seat_count} {o.seat_count === 1 ? "seat" : "seats"}</span>
                 </td>
                 <td className="px-3 py-2">
                   {o.origin} → {o.destination}

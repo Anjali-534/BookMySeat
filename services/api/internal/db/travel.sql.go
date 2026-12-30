@@ -352,18 +352,19 @@ func (q *Queries) InsertTravelCall(ctx context.Context, arg InsertTravelCallPara
 
 const insertTravelOrder = `-- name: InsertTravelOrder :one
 
-INSERT INTO travel_orders (user_id, supplier, trip_id, block_key, block_expires_at, operator_name, operator_entity_type,
+INSERT INTO travel_orders (vertical, user_id, supplier, trip_id, block_key, block_expires_at, operator_name, operator_entity_type,
     bus_type, origin, destination, departs_at, arrives_at, boarding_point, dropping_point, cancellation_policy,
     fare_paise, gst_rate_bps, gst_paise, gst_liable, fee_mode, fee_paise, fee_gst_paise, supplier_net_paise,
     contact_phone, contact_email)
-VALUES ($1, $2, $3, $4, $5, $6, $7,
-    $8, $9, $10, $11, $12, $13, $14, $15,
-    $16, $17, $18, $19, $20, $21, $22, $23,
-    $24, $25)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+    $9, $10, $11, $12, $13, $14, $15, $16,
+    $17, $18, $19, $20, $21, $22, $23, $24,
+    $25, $26)
 RETURNING id, user_id, vertical, supplier, status, trip_id, block_key, block_expires_at, ticket_ref, pnr, operator_name, operator_entity_type, bus_type, origin, destination, departs_at, arrives_at, boarding_point, dropping_point, cancellation_policy, fare_paise, gst_rate_bps, gst_paise, gst_liable, fee_mode, fee_paise, fee_gst_paise, supplier_net_paise, contact_phone, contact_email, confirm_attempts, status_checks, attention_reason, last_error, resolved_by, resolution_note, cancellation_charge_paise, refund_paise, confirmed_at, cancelled_at, pii_purged_at, created_at, updated_at
 `
 
 type InsertTravelOrderParams struct {
+	Vertical           string          `json:"vertical"`
 	UserID             uuid.UUID       `json:"user_id"`
 	Supplier           string          `json:"supplier"`
 	TripID             string          `json:"trip_id"`
@@ -394,6 +395,7 @@ type InsertTravelOrderParams struct {
 // ---------- orders ----------
 func (q *Queries) InsertTravelOrder(ctx context.Context, arg InsertTravelOrderParams) (TravelOrder, error) {
 	row := q.db.QueryRow(ctx, insertTravelOrder,
+		arg.Vertical,
 		arg.UserID,
 		arg.Supplier,
 		arg.TripID,
@@ -544,15 +546,16 @@ func (q *Queries) InsertWalletEntry(ctx context.Context, arg InsertWalletEntryPa
 const listOrdersToReconcile = `-- name: ListOrdersToReconcile :many
 
 SELECT o.id FROM travel_orders o
-WHERE (o.status = 'confirmed' AND o.departs_at > now() - interval '1 day')
+WHERE (o.status = 'confirmed' AND o.departs_at > now() - CASE o.vertical WHEN 'flight' THEN interval '3 days' ELSE interval '1 day' END)
    OR (o.status IN ('ticketing', 'needs_attention') AND o.updated_at < now() - interval '10 minutes')
 ORDER BY o.departs_at
 LIMIT 500
 `
 
 // ---------- reconciliation & purge ----------
-// Tickets still ahead (operator cancellations), and orders stuck between
-// payment and ticket for more than 10 minutes.
+// Tickets still ahead (operator cancellations, schedule changes; flights a
+// little longer, for no-shows), and orders stuck between payment and ticket
+// for more than 10 minutes.
 func (q *Queries) ListOrdersToReconcile(ctx context.Context) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, listOrdersToReconcile)
 	if err != nil {
@@ -639,6 +642,36 @@ func (q *Queries) ListReconRuns(ctx context.Context) ([]TravelReconRun, error) {
 	return items, nil
 }
 
+const listSettledOrdersToVerify = `-- name: ListSettledOrdersToVerify :many
+SELECT o.id FROM travel_orders o
+WHERE o.status IN ('failed', 'cancelled') AND o.confirm_attempts > 0
+  AND o.departs_at > now() AND o.updated_at > now() - interval '2 days'
+ORDER BY o.departs_at
+LIMIT 500
+`
+
+// Orders we refunded in the last 2 days whose trip is still ahead: the
+// supplier must not have a live ticket for them.
+func (q *Queries) ListSettledOrdersToVerify(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listSettledOrdersToVerify)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTravelCalls = `-- name: ListTravelCalls :many
 SELECT id, order_id, supplier, op, ref, outcome, error, duration_ms, created_at FROM travel_calls WHERE order_id = $1 ORDER BY id
 `
@@ -705,24 +738,27 @@ func (q *Queries) ListTravelFees(ctx context.Context) ([]TravelFeeSetting, error
 
 const listTravelOrdersAdmin = `-- name: ListTravelOrdersAdmin :many
 
-SELECT o.id, o.status, o.supplier, o.operator_name, o.origin, o.destination, o.departs_at, o.fare_paise, o.pnr, o.ticket_ref,
+SELECT o.id, o.vertical, o.status, o.supplier, o.operator_name, o.origin, o.destination, o.departs_at, o.fare_paise, o.pnr, o.ticket_ref,
        o.attention_reason, o.confirm_attempts, o.status_checks, o.created_at, o.updated_at,
        b.id AS booking_id, b.code, b.status AS booking_status, b.total_paise, b.seat_count
 FROM travel_orders o
 JOIN bookings b ON b.travel_order_id = o.id
 WHERE ($1::text IS NULL OR o.status = $1::text)
   AND ($2::text IS NULL OR b.code = $2::text)
+  AND ($3::text IS NULL OR o.vertical = $3::text)
 ORDER BY o.created_at DESC
 LIMIT 200
 `
 
 type ListTravelOrdersAdminParams struct {
-	Status *string `json:"status"`
-	Code   *string `json:"code"`
+	Status   *string `json:"status"`
+	Code     *string `json:"code"`
+	Vertical *string `json:"vertical"`
 }
 
 type ListTravelOrdersAdminRow struct {
 	ID              uuid.UUID `json:"id"`
+	Vertical        string    `json:"vertical"`
 	Status          string    `json:"status"`
 	Supplier        string    `json:"supplier"`
 	OperatorName    string    `json:"operator_name"`
@@ -746,7 +782,7 @@ type ListTravelOrdersAdminRow struct {
 
 // ---------- admin ----------
 func (q *Queries) ListTravelOrdersAdmin(ctx context.Context, arg ListTravelOrdersAdminParams) ([]ListTravelOrdersAdminRow, error) {
-	rows, err := q.db.Query(ctx, listTravelOrdersAdmin, arg.Status, arg.Code)
+	rows, err := q.db.Query(ctx, listTravelOrdersAdmin, arg.Status, arg.Code, arg.Vertical)
 	if err != nil {
 		return nil, err
 	}
@@ -756,6 +792,7 @@ func (q *Queries) ListTravelOrdersAdmin(ctx context.Context, arg ListTravelOrder
 		var i ListTravelOrdersAdminRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Vertical,
 			&i.Status,
 			&i.Supplier,
 			&i.OperatorName,
@@ -924,7 +961,7 @@ func (q *Queries) MarkTravelOrderCancelled(ctx context.Context, arg MarkTravelOr
 const markTravelOrderFailed = `-- name: MarkTravelOrderFailed :execrows
 UPDATE travel_orders SET status = 'failed', last_error = $1, attention_reason = NULL,
     resolved_by = $2, resolution_note = $3, updated_at = now()
-WHERE id = $4 AND status IN ('held', 'expired', 'ticketing', 'needs_attention')
+WHERE id = $4 AND status IN ('held', 'expired', 'ticketing', 'fare_changed', 'needs_attention')
 `
 
 type MarkTravelOrderFailedParams struct {
@@ -1000,6 +1037,9 @@ WITH due AS (
     FOR UPDATE SKIP LOCKED
 ), p AS (
     UPDATE travel_passengers SET name = 'Removed', id_type = NULL, id_number_enc = NULL, id_last4 = NULL
+    WHERE order_id IN (SELECT id FROM due)
+), fp AS (
+    UPDATE flight_passengers SET first_name = 'Removed', last_name = 'Removed', dob_enc = NULL
     WHERE order_id IN (SELECT id FROM due)
 )
 UPDATE travel_orders SET contact_phone = NULL, contact_email = NULL, pii_purged_at = now(), updated_at = now()

@@ -54,9 +54,16 @@ func main() {
 		log.Error("bus", "err", err)
 		os.Exit(1)
 	}
+	if bcfg.Flight, err = server.FlightConfig(cfg, rdb, nil); err != nil {
+		log.Error("flights", "err", err)
+		os.Exit(1)
+	}
 	svc := booking.NewService(pool, gw, seatevents.NewPublisher(rdb, log), bcfg, log)
 	if bcfg.Bus != nil {
 		log.Info("bus", "provider", bcfg.Bus.Provider.Name(), "gst_liability_set", bcfg.Bus.GSTLiability != nil)
+	}
+	if bcfg.Flight != nil {
+		log.Info("flights", "provider", bcfg.Flight.Provider.Name())
 	}
 	log.Info("payments", "provider", gw.Name(), "route_enabled", cfg.RazorpayRouteEnabled)
 
@@ -107,15 +114,26 @@ func main() {
 	r.Handle(booking.JobSettleShow, svc.SettleShowJob)
 	r.Handle(booking.JobRouteRelease, svc.RouteReleaseJob)
 	r.Handle(restaurants.JobMaterialise, mat.Job)
-	if bcfg.Bus != nil {
-		r.Handle(booking.JobBusConfirm, svc.BusConfirmJob)
-		r.Handle(booking.JobBusStatus, svc.BusStatusJob)
-		r.Every("bus_reconcile", time.Hour, func(ctx context.Context) error {
-			_, err := svc.ReconcileBus(ctx)
+	r.Every("alert_reminders", time.Minute, svc.RemindOpenAlerts)
+	if bcfg.Bus != nil || bcfg.Flight != nil {
+		r.Every("wallet_check", 5*time.Minute, svc.CheckWallet)
+		r.Every("travel_reconcile", time.Hour, func(ctx context.Context) error {
+			_, err := svc.ReconcileTravel(ctx)
 			return err
 		})
 	}
-	// Runs even with the bus off: orders made while it was on still get purged.
+	if bcfg.Flight != nil {
+		r.Handle(booking.JobFlightTicket, svc.FlightTicketJob)
+		r.Handle(booking.JobFlightStatus, svc.FlightStatusJob)
+	}
+	// Money owed to customers is followed up even with flights switched off.
+	r.Handle(booking.JobFlightFareLapse, svc.FlightFareLapseJob)
+	r.Every("flight_refund_deadlines", time.Hour, svc.CheckFlightRefunds)
+	if bcfg.Bus != nil {
+		r.Handle(booking.JobBusConfirm, svc.BusConfirmJob)
+		r.Handle(booking.JobBusStatus, svc.BusStatusJob)
+	}
+	// Runs even with travel off: orders made while it was on still get purged.
 	r.Every("purge_travel_pii", 24*time.Hour, func(ctx context.Context) error {
 		n, err := svc.PurgeTravelPII(ctx)
 		if n > 0 {

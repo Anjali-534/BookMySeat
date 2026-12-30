@@ -4,6 +4,7 @@ import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from "re
 import {
   apiErrorMessage,
   BOOKING_STATUS_LABELS,
+  FLIGHT_CANCEL_REASONS,
   formatPaise,
   formatShowDate,
   formatShowTime,
@@ -13,6 +14,7 @@ import {
   type Booking,
 } from "@bookmyseat/types";
 import { BusTicket } from "@/components/BusTicket";
+import { FareChangeCard, FlightTicket } from "@/components/FlightTicket";
 import { Poster } from "@/components/Poster";
 import { RestaurantCover } from "@/components/RestaurantsHome";
 import { TicketQR } from "@/components/TicketQR";
@@ -66,10 +68,16 @@ export default function BookingScreen() {
     if (!b) return;
     const freeTable = b.vertical === "restaurant" && b.total_paise === 0;
     const bus = b.vertical === "bus";
+    const flight = b.vertical === "flight";
+    const br = b.cancellation.breakdown;
     Alert.alert(
-      freeTable ? "Cancel reservation?" : bus ? "Cancel ticket?" : "Cancel booking?",
+      freeTable ? "Cancel reservation?" : bus || flight ? "Cancel ticket?" : "Cancel booking?",
       freeTable
         ? "The restaurant is told straight away."
+        : flight
+          ? b.cancellation.free_cancel
+            ? `The airline moved this flight, so you'll get all ${formatPaise(b.cancellation.refund_paise)} back, convenience fee included, within 14 working days.`
+            : `You'll get ${formatPaise(b.cancellation.refund_paise)} back within 14 working days (usually 5-7).${br ? ` The airline keeps ${formatPaise(br.charge_paise + br.gst_not_refunded_paise)}, GST included.` : ""} The convenience fee isn't refunded.`
         : `You'll get ${formatPaise(b.cancellation.refund_paise)} back in 5-7 working days. ${bus ? "The operator's cancellation charge and the convenience fee aren't refunded." : "The convenience fee isn't refunded."}`,
       [
         { text: freeTable ? "Keep table" : "Keep booking", style: "cancel" },
@@ -105,6 +113,25 @@ export default function BookingScreen() {
         {b.status === "pending_payment" && <Text style={type.caption}>Confirming your payment…</Text>}
         {b.status === "processing" && <Text style={type.caption}>Payment received. We're getting your ticket from the operator…</Text>}
         {b.cancel_reason && <Text style={[type.caption, { color: colors.warning }]}>{BUS_CANCEL[b.cancel_reason] ?? "This booking was cancelled."}</Text>}
+        {error && <ErrorText>{error}</ErrorText>}
+        {confirmed && b.cancellation.cancellable && <Button title="Cancel ticket" variant="ghost" onPress={confirmCancel} loading={busy} />}
+        {confirmed && !b.cancellation.cancellable && b.cancellation.reason ? (
+          <Text style={[type.caption, { textAlign: "center" }]}>{b.cancellation.reason}</Text>
+        ) : null}
+      </ScrollView>
+    );
+  }
+
+  if (b.vertical === "flight" && b.flight) {
+    const f = b.flight;
+    return (
+      <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
+        <Stack.Screen options={{ title: "Your flight ticket" }} />
+        {f.fare_change && <FareChangeCard key={f.fare_change.checkout.order_id} bookingId={b.id} change={f.fare_change} onSettled={load} />}
+        <FlightTicket booking={b} flight={f} />
+        {b.status === "pending_payment" && <Text style={type.caption}>Confirming your payment…</Text>}
+        {b.status === "processing" && !f.fare_change && <Text style={type.caption}>Payment received. We're getting your ticket from the airline…</Text>}
+        {b.cancel_reason && <Text style={[type.caption, { color: colors.warning }]}>{FLIGHT_CANCEL_REASONS[b.cancel_reason] ?? "This booking was cancelled."}</Text>}
         {error && <ErrorText>{error}</ErrorText>}
         {confirmed && b.cancellation.cancellable && <Button title="Cancel ticket" variant="ghost" onPress={confirmCancel} loading={busy} />}
         {confirmed && !b.cancellation.cancellable && b.cancellation.reason ? (

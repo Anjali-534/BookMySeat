@@ -15,12 +15,27 @@ export default async function Home() {
         <h1 className="max-w-xl text-3xl font-bold leading-tight sm:text-4xl">{brand.tagline}</h1>
         <p className="mt-3 max-w-lg text-primary-fg/80">
           Pick your city to see what&apos;s on: movies, events and restaurant tables.{" "}
-          {features.bus ? "Intercity buses too. Flights are coming soon." : "Bus and flights are coming soon."}
+          {features.bus && features.flights
+            ? "Intercity buses and domestic flights too."
+            : features.bus
+              ? "Intercity buses too. Flights are coming soon."
+              : features.flights
+                ? "Domestic flights too. Buses are coming soon."
+                : "Bus and flights are coming soon."}
         </p>
-        {features.bus && (
-          <Link href="/bus" className="mt-5 inline-block rounded-btn bg-surface px-5 py-2.5 font-medium text-ink hover:bg-surface/90">
-            Book a bus
-          </Link>
+        {(features.bus || features.flights) && (
+          <div className="mt-5 flex flex-wrap gap-3">
+            {features.bus && (
+              <Link href="/bus" className="rounded-btn bg-surface px-5 py-2.5 font-medium text-ink hover:bg-surface/90">
+                Book a bus
+              </Link>
+            )}
+            {features.flights && (
+              <Link href="/flights" className="rounded-btn bg-surface px-5 py-2.5 font-medium text-ink hover:bg-surface/90">
+                Book a flight
+              </Link>
+            )}
+          </div>
         )}
       </section>
 

@@ -70,6 +70,11 @@ type Config struct {
 	// real webhook handler. Refused outside dev.
 	DevWebhookSim bool `env:"DEV_WEBHOOK_SIM" envDefault:"false"`
 
+	// Dev-only: enables POST /api/v1/dev/bus/faults and /dev/flights/faults,
+	// which make the mock suppliers misbehave (lost replies, refusals, low wallet). Refused outside
+	// dev and off a local machine.
+	DevFaultInjection bool `env:"DEV_FAULT_INJECTION" envDefault:"false"`
+
 	// Payments. PAYMENT_PROVIDER=fake (dev/test only) needs no keys and never
 	// moves money; razorpay uses the real API with test or live keys.
 	PaymentProvider       string `env:"PAYMENT_PROVIDER" envDefault:"fake"` // fake | razorpay
@@ -105,6 +110,9 @@ type Config struct {
 	// Bus inventory supplier: mock (dev/test on a local machine only) |
 	// seatseller | tbo (Phase 3A.2, not built yet).
 	BusProvider string `env:"BUS_PROVIDER" envDefault:"mock"`
+	// Flight inventory supplier: mock is the only one built (dev/test on a
+	// local machine only).
+	FlightProvider string `env:"FLIGHT_PROVIDER" envDefault:"mock"`
 	// Don't take a payment unless the supplier wallet keeps at least this much
 	// after the ticket (paise). Below it, admin gets a low-balance alert.
 	WalletMinBalancePaise int64 `env:"WALLET_MIN_BALANCE_PAISE" envDefault:"500000"`
@@ -196,6 +204,9 @@ func (c Config) devFallbacks() []string {
 	if c.BusProvider == "mock" && c.BusEnabled() {
 		f = append(f, "BUS_PROVIDER=mock")
 	}
+	if c.FlightProvider == "mock" && c.FlightsEnabled() {
+		f = append(f, "FLIGHT_PROVIDER=mock")
+	}
 	if c.PaymentProvider == "fake" {
 		f = append(f, "PAYMENT_PROVIDER=fake")
 	}
@@ -207,6 +218,9 @@ func (c Config) devFallbacks() []string {
 	}
 	if c.DevWebhookSim {
 		f = append(f, "DEV_WEBHOOK_SIM=true")
+	}
+	if c.DevFaultInjection {
+		f = append(f, "DEV_FAULT_INJECTION=true")
 	}
 	return f
 }
@@ -408,6 +422,11 @@ func (c Config) validate() error {
 	default:
 		errs = append(errs, fmt.Errorf("BUS_PROVIDER must be mock|seatseller|tbo, got %q", c.BusProvider))
 	}
+	if c.FlightProvider != "mock" {
+		errs = append(errs, fmt.Errorf("FLIGHT_PROVIDER must be mock (no real flight supplier is built yet), got %q", c.FlightProvider))
+	} else if c.FlightsEnabled() && !devOrTest {
+		errs = append(errs, errors.New("FLIGHT_PROVIDER=mock is only allowed in dev/test"))
+	}
 	if c.BusGSTRateBps < 0 || c.BusGSTRateBps > 4000 {
 		errs = append(errs, errors.New("BUS_GST_RATE_BPS must be 0-4000"))
 	}
@@ -419,6 +438,9 @@ func (c Config) validate() error {
 	}
 	if c.DevWebhookSim && !c.IsDev() {
 		errs = append(errs, errors.New("DEV_WEBHOOK_SIM may only be enabled when APP_ENV=dev"))
+	}
+	if c.DevFaultInjection && !c.IsDev() {
+		errs = append(errs, errors.New("DEV_FAULT_INJECTION may only be enabled when APP_ENV=dev"))
 	}
 	if c.BFFSharedSecret != "" && len(c.BFFSharedSecret) < 32 {
 		errs = append(errs, errors.New("BFF_SHARED_SECRET must be at least 32 characters when set"))

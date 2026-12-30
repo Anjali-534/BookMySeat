@@ -20,7 +20,7 @@ func base() Config {
 		RazorpayKeyID: "rzp_test_abc", RazorpayKeySecret: "s", RazorpayWebhookSecret: "w",
 		TDSBase: "excl_gst", QRSigningKey: key32('q'), KYCEncKey: key32('k'), TravelPIIKey: key32('t'), PushProvider: "log",
 		HoldTTL: 600e9, MaxSeatsPerBooking: 10, SSEMaxPerIP: 6, OTPMaxAttempts: 5,
-		BusProvider: "mock", FeatureBus: "false", BusGSTRateBps: 500, WalletMinBalancePaise: 500000,
+		BusProvider: "mock", FeatureBus: "false", FlightProvider: "mock", FeatureFlights: "false", BusGSTRateBps: 500, WalletMinBalancePaise: 500000,
 	}
 }
 
@@ -30,11 +30,13 @@ func TestDevFallbacksOnlyOnLocalMachine(t *testing.T) {
 		"derived QR key":  func(c *Config) { c.QRSigningKey = "" },
 		"derived KYC key": func(c *Config) { c.KYCEncKey = "" },
 		"webhook sim":     func(c *Config) { c.AppEnv = "dev"; c.DevWebhookSim = true },
+		"fault injection": func(c *Config) { c.AppEnv = "dev"; c.DevFaultInjection = true },
 		// Phase 3.0: the dev loggers and the derived travel key are fallbacks too.
-		"sms dev logger":     func(c *Config) { c.SMSProvider = "log" },
-		"email dev logger":   func(c *Config) { c.EmailProvider = "log" },
-		"derived travel key": func(c *Config) { c.TravelPIIKey = "" },
-		"mock bus supplier":  func(c *Config) { c.FeatureBus = "true"; c.BusProvider = "mock" },
+		"sms dev logger":       func(c *Config) { c.SMSProvider = "log" },
+		"email dev logger":     func(c *Config) { c.EmailProvider = "log" },
+		"derived travel key":   func(c *Config) { c.TravelPIIKey = "" },
+		"mock bus supplier":    func(c *Config) { c.FeatureBus = "true"; c.BusProvider = "mock" },
+		"mock flight supplier": func(c *Config) { c.FeatureFlights = "true" },
 	}
 	places := []struct {
 		name    string
@@ -135,6 +137,26 @@ func TestDevLoggersOnlyInDevOrTest(t *testing.T) {
 		c.SMSProvider, c.EmailProvider = "log", "log"
 		if err := c.validate(); err != nil {
 			t.Fatalf("%s + local + dev loggers should be fine: %v", env, err)
+		}
+	}
+}
+
+// The fault-injection switch is refused outside dev even on a local machine
+// (and off a local machine even in dev: see the fallback table).
+func TestFaultInjectionOnlyInDev(t *testing.T) {
+	for _, env := range []string{"dev", "test", "staging", "prod"} {
+		c := base()
+		c.AppEnv, c.DevFaultInjection = env, true
+		c.DatabaseURL = "postgres://u:p@localhost:5434/app"
+		if env == "prod" {
+			c.RazorpayKeyID = "rzp_live_abc"
+		}
+		err := c.validate()
+		if env == "dev" && err != nil {
+			t.Fatalf("dev on a local machine should be fine: %v", err)
+		}
+		if env != "dev" && (err == nil || !strings.Contains(err.Error(), "DEV_FAULT_INJECTION may only be enabled when APP_ENV=dev")) {
+			t.Fatalf("%s: expected refusal, got %v", env, err)
 		}
 	}
 }
@@ -244,7 +266,7 @@ func TestBusSettings(t *testing.T) {
 	if c.BusEnabled() {
 		t.Fatal("FEATURE_BUS=false must win")
 	}
-	c.FeatureBus = ""
+	c.FeatureBus, c.FeatureFlights = "", ""
 	if c.BusEnabled() || c.FlightsEnabled() {
 		t.Fatal("travel flags default off in prod")
 	}
@@ -252,12 +274,16 @@ func TestBusSettings(t *testing.T) {
 	if err := c.validate(); err == nil || !strings.Contains(err.Error(), "BUS_PROVIDER=mock is only allowed in dev/test") {
 		t.Fatalf("mock supplier in prod: %v", err)
 	}
+	c.FeatureFlights = "true"
+	if err := c.validate(); err == nil || !strings.Contains(err.Error(), "FLIGHT_PROVIDER=mock is only allowed in dev/test") {
+		t.Fatalf("mock airline in prod: %v", err)
+	}
 	c.BusProvider = "seatseller"
 	if err := c.validate(); err == nil || !strings.Contains(err.Error(), "not built yet") {
 		t.Fatalf("unbuilt supplier: %v", err)
 	}
 	c = base()
-	c.AppEnv, c.FeatureBus = "dev", ""
+	c.AppEnv, c.FeatureBus, c.FeatureFlights = "dev", "", ""
 	if !c.BusEnabled() || !c.FlightsEnabled() {
 		t.Fatal("travel flags default on in dev")
 	}

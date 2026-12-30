@@ -267,37 +267,19 @@ function groupRows(seats: MapSeat[]) {
 
 // ---------- checkout ----------
 
-export function CheckoutPanel({
-  held,
-  onRelease,
-  onDone,
-  changeLabel = "Change seats",
-}: {
-  held: Held;
-  onRelease: () => void;
-  onDone: (bookingId: string) => void;
-  changeLabel?: string;
-}) {
-  const { booking: b, checkout } = held;
-  const [left, setLeft] = useState(() => secondsLeft(b.hold_expires_at));
+/** Pays a payment order (Razorpay, or the dev simulator) and verifies it with the API. */
+export function usePayment(bookingId: string, checkout: Checkout, onDone: (bookingId: string) => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isFake = checkout.provider === "fake";
-  const isTable = b.vertical === "restaurant";
-  const isBus = b.vertical === "bus";
-
-  useEffect(() => {
-    const t = setInterval(() => setLeft(secondsLeft(b.hold_expires_at)), 1000);
-    return () => clearInterval(t);
-  }, [b.hold_expires_at]);
 
   async function verify(paymentId: string, signature: string) {
     const { data, error: err, response } = await browserApi.POST("/api/v1/bookings/{bookingId}/verify", {
-      params: { path: { bookingId: b.id } },
+      params: { path: { bookingId } },
       body: { razorpay_payment_id: paymentId, razorpay_signature: signature },
     });
     // 202 / 502 = still confirming: the booking page keeps checking.
-    if (data || response.status === 202 || response.status === 502) return onDone(b.id);
+    if (data || response.status === 202 || response.status === 502) return onDone(bookingId);
     setError(apiErrorMessage(err, "Payment could not be verified"));
   }
 
@@ -307,7 +289,7 @@ export function CheckoutPanel({
     try {
       if (isFake) {
         const { data, error: err } = await browserApi.POST("/api/v1/dev/razorpay/simulate", {
-          body: { booking_id: b.id, event: "payment.captured" },
+          body: { booking_id: bookingId, event: "payment.captured" },
         });
         if (!data?.checkout) {
           setError(apiErrorMessage(err, "Dev simulator unavailable: set DEV_WEBHOOK_SIM=true in services/api/.env"));
@@ -324,11 +306,37 @@ export function CheckoutPanel({
     }
   }
 
+  return { busy, setBusy, error, setError, isFake, pay };
+}
+
+export function CheckoutPanel({
+  held,
+  onRelease,
+  onDone,
+  changeLabel = "Change seats",
+}: {
+  held: Held;
+  onRelease: () => void;
+  onDone: (bookingId: string) => void;
+  changeLabel?: string;
+}) {
+  const { booking: b, checkout } = held;
+  const [left, setLeft] = useState(() => secondsLeft(b.hold_expires_at));
+  const { busy, setBusy, error, setError, isFake, pay } = usePayment(b.id, checkout, onDone);
+  const isTable = b.vertical === "restaurant";
+  const isBus = b.vertical === "bus";
+  const isFlight = b.vertical === "flight";
+
+  useEffect(() => {
+    const t = setInterval(() => setLeft(secondsLeft(b.hold_expires_at)), 1000);
+    return () => clearInterval(t);
+  }, [b.hold_expires_at]);
+
   async function simulateFailure() {
     setBusy(true);
     await browserApi.POST("/api/v1/dev/razorpay/simulate", { body: { booking_id: b.id, event: "payment.failed" } });
     setBusy(false);
-    setError(`Payment failed (simulated). ${isTable ? "Your table is" : isBus ? "Your seats are" : "Your tickets are"} still held; you can try again.`);
+    setError(`Payment failed (simulated). ${isTable ? "Your table is" : isBus ? "Your seats are" : isFlight ? "Your booking is" : "Your tickets are"} still held; you can try again.`);
   }
 
   const expired = left <= 0;
@@ -353,7 +361,9 @@ export function CheckoutPanel({
               ? `Deposit (${b.seat_count} ${b.seat_count === 1 ? "guest" : "guests"})`
               : isBus
                 ? `Bus fare (${b.seat_count} ${b.seat_count === 1 ? "seat" : "seats"})`
-                : `Tickets (${b.seat_count})`
+                : isFlight
+                  ? `Air fare (${b.flight?.fares.length === 1 ? "1 traveller" : `${b.flight?.fares.length} travellers`})`
+                  : `Tickets (${b.seat_count})`
           }
           v={formatPaise(b.ticket_amount_paise)}
         />
@@ -368,7 +378,9 @@ export function CheckoutPanel({
           ? "The deposit includes GST and is deducted from your bill at the restaurant. The convenience fee isn’t refunded if you cancel."
           : isBus
             ? `The fare includes GST, as the operator charges it. ${b.bus?.fee.note ?? ""}`
-            : "Ticket prices include GST. The convenience fee isn’t refunded if you cancel."}
+            : isFlight
+              ? `The fare includes taxes and GST, as the airline charges it. ${b.flight?.fee.note ?? ""}`
+              : "Ticket prices include GST. The convenience fee isn’t refunded if you cancel."}
       </p>
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       <button

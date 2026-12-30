@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import {
   BOOKING_STATUS_LABELS,
+  FLIGHT_CANCEL_REASONS,
   RESERVATION_STATUS_LABELS,
   formatPaise,
   formatShowDate,
@@ -13,6 +14,8 @@ import {
 import { serverApi } from "@bookmyseat/web-core/server";
 import { BookingActions } from "@/components/BookingActions";
 import { BusPayment, BusTicket } from "@/components/BusTicket";
+import { FlightFareChangePanel } from "@/components/FlightFareChangePanel";
+import { FlightPayment, FlightTicket } from "@/components/FlightTicket";
 import { Poster } from "@/components/Poster";
 import { RestaurantCover } from "@/components/RestaurantCover";
 import { TicketQR } from "@/components/TicketQR";
@@ -63,6 +66,22 @@ export default async function BookingPage({ params }: Props) {
           <p className="rounded-card bg-warning/10 p-4 text-sm text-warning">{CANCEL_REASON[b.cancel_reason]}</p>
         )}
         <BusPayment booking={b} bus={bus} />
+        <BookingActions booking={b} />
+      </div>
+    );
+  }
+
+  const flight = b.vertical === "flight" ? b.flight : null;
+  if (flight) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-6">
+        <Link href="/account" className="text-sm text-primary">← My bookings</Link>
+        {flight.fare_change && <FlightFareChangePanel bookingId={b.id} change={flight.fare_change} />}
+        <FlightTicket booking={b} flight={flight} />
+        {b.cancel_reason && (
+          <p className="rounded-card bg-warning/10 p-4 text-sm text-warning">{FLIGHT_CANCEL_REASONS[b.cancel_reason] ?? "This booking was cancelled."}</p>
+        )}
+        <FlightPayment booking={b} flight={flight} />
         <BookingActions booking={b} />
       </div>
     );

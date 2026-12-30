@@ -10,30 +10,20 @@ import { colors, radius, spacing, type } from "@/theme/theme";
 
 export type Held = { booking: Booking; checkout: Checkout };
 
-/** Review & pay for a held booking (movie seats, event tickets or a restaurant deposit). */
-export function CheckoutView({ held, onRelease, changeLabel = "Change seats" }: { held: Held; onRelease: () => void; changeLabel?: string }) {
+/** Pays a payment order (Razorpay, or the dev simulator) and verifies it with the API. */
+export function usePayment(bookingId: string, checkout: Checkout, onDone: () => void) {
   const { user } = useAppState();
-  const { booking: b, checkout } = held;
-  const [left, setLeft] = useState(() => secondsLeft(b.hold_expires_at));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fake = checkout.provider === "fake";
-  const table = b.vertical === "restaurant";
-  const bus = b.vertical === "bus";
-  const native = razorpayAvailable();
-
-  useEffect(() => {
-    const t = setInterval(() => setLeft(secondsLeft(b.hold_expires_at)), 1000);
-    return () => clearInterval(t);
-  }, [b.hold_expires_at]);
 
   async function verify(paymentId: string, signature: string) {
     const { data, error: err, response } = await api.POST("/api/v1/bookings/{bookingId}/verify", {
-      params: { path: { bookingId: b.id } },
+      params: { path: { bookingId } },
       body: { razorpay_payment_id: paymentId, razorpay_signature: signature },
     });
     if (data || response.status === 202 || response.status === 502) {
-      router.replace({ pathname: "/booking/[id]", params: { id: b.id } });
+      onDone();
       return;
     }
     setError(apiErrorMessage(err, "Payment could not be verified"));
@@ -44,7 +34,7 @@ export function CheckoutView({ held, onRelease, changeLabel = "Change seats" }: 
     setError(null);
     try {
       if (fake) {
-        const { data, error: err } = await api.POST("/api/v1/dev/razorpay/simulate", { body: { booking_id: b.id, event: "payment.captured" } });
+        const { data, error: err } = await api.POST("/api/v1/dev/razorpay/simulate", { body: { booking_id: bookingId, event: "payment.captured" } });
         if (!data?.checkout) return setError(apiErrorMessage(err, "Dev simulator unavailable: set DEV_WEBHOOK_SIM=true on the API"));
         return await verify(data.checkout.razorpay_payment_id, data.checkout.razorpay_signature);
       }
@@ -58,6 +48,24 @@ export function CheckoutView({ held, onRelease, changeLabel = "Change seats" }: 
       setBusy(false);
     }
   }
+
+  return { busy, setBusy, error, setError, fake, pay };
+}
+
+/** Review & pay for a held booking (movie seats, event tickets or a restaurant deposit). */
+export function CheckoutView({ held, onRelease, changeLabel = "Change seats" }: { held: Held; onRelease: () => void; changeLabel?: string }) {
+  const { booking: b, checkout } = held;
+  const [left, setLeft] = useState(() => secondsLeft(b.hold_expires_at));
+  const { busy, error, fake, pay } = usePayment(b.id, checkout, () => router.replace({ pathname: "/booking/[id]", params: { id: b.id } }));
+  const table = b.vertical === "restaurant";
+  const bus = b.vertical === "bus";
+  const flight = b.vertical === "flight";
+  const native = razorpayAvailable();
+
+  useEffect(() => {
+    const t = setInterval(() => setLeft(secondsLeft(b.hold_expires_at)), 1000);
+    return () => clearInterval(t);
+  }, [b.hold_expires_at]);
 
   const expired = left <= 0;
   return (
@@ -75,7 +83,9 @@ export function CheckoutView({ held, onRelease, changeLabel = "Change seats" }: 
               ? `Deposit (${b.seat_count} ${b.seat_count === 1 ? "guest" : "guests"})`
               : bus
                 ? `Bus fare (${b.seat_count} ${b.seat_count === 1 ? "seat" : "seats"})`
-                : `Tickets (${b.seat_count})`
+                : flight
+                  ? `Air fare (${b.flight?.fares.length === 1 ? "1 traveller" : `${b.flight?.fares.length} travellers`})`
+                  : `Tickets (${b.seat_count})`
           }
           v={formatPaise(b.ticket_amount_paise)}
         />
@@ -92,7 +102,9 @@ export function CheckoutView({ held, onRelease, changeLabel = "Change seats" }: 
             ? "The deposit includes GST and is deducted from your bill at the restaurant. The convenience fee isn't refunded if you cancel."
             : bus
               ? `The fare includes GST, as the operator charges it. ${b.bus?.fee.note ?? ""}`
-              : "Ticket prices include GST. The convenience fee isn't refunded if you cancel."}
+              : flight
+                ? `The fare includes taxes and GST, as the airline charges it. ${b.flight?.fee.note ?? ""}`
+                : "Ticket prices include GST. The convenience fee isn't refunded if you cancel."}
         </Text>
       </View>
       {error && <ErrorText>{error}</ErrorText>}

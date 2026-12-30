@@ -105,6 +105,7 @@ export type BusSeat = Schemas["BusSeat"];
 export type BusLayout = Schemas["BusLayout"];
 export type TravelFee = Schemas["TravelFee"];
 export type TravelFeeSetting = Schemas["TravelFeeSetting"];
+export type OpsAlert = Schemas["OpsAlert"];
 export type BusTripResponse = Schemas["BusTripResponse"];
 export type BusPassengerInput = Schemas["BusPassengerInput"];
 export type BusHoldInput = Schemas["BusHoldInput"];
@@ -119,6 +120,20 @@ export type WalletEntry = Schemas["WalletEntry"];
 export type AdminWallet = Schemas["AdminWallet"];
 export type ReconNote = Schemas["ReconNote"];
 export type ReconRun = Schemas["ReconRun"];
+export type Airport = Schemas["Airport"];
+export type FlightCabin = Schemas["FlightCabin"];
+export type FlightPaxType = Schemas["FlightPaxType"];
+export type FlightSegment = Schemas["FlightSegment"];
+export type FlightFare = Schemas["FlightFare"];
+export type FlightRules = Schemas["FlightRules"];
+export type FlightOffer = Schemas["FlightOffer"];
+export type FlightOfferResponse = Schemas["FlightOfferResponse"];
+export type FlightSearchResponse = Schemas["FlightSearchResponse"];
+export type FlightPassengerInput = Schemas["FlightPassengerInput"];
+export type FlightRefund = Schemas["FlightRefund"];
+export type FlightFareChange = Schemas["FlightFareChange"];
+export type FlightBooking = Schemas["FlightBooking"];
+export type AdminFlightOrder = Schemas["AdminFlightOrder"];
 
 /** "18%" from basis points. */
 export const gstRateLabel = (bps: number) => `${bps / 100}%`;
@@ -262,7 +277,7 @@ export function verticalReady(v: (typeof HOME_VERTICALS)[number], features?: Fea
   return false;
 }
 
-// ---------- travel (bus) ----------
+// ---------- travel (bus, flights) ----------
 
 /** GST on the convenience fee (pricing.FeeGSTBps). */
 export const FEE_GST_BPS = 1800;
@@ -329,19 +344,165 @@ export const ID_TYPE_LABELS: Record<NonNullable<BusPassengerInput["id_type"]>, s
   voter_id: "Voter ID",
 };
 
+// ---------- flights ----------
+
+/** Flight search window and party size, as the API enforces. */
+export const FLIGHT_MAX_ADVANCE_DAYS = 330;
+export const FLIGHT_MAX_SEATED = 9;
+
+export const CABIN_LABELS: Record<FlightCabin, string> = { economy: "Economy", premium_economy: "Premium economy", business: "Business" };
+export const PAX_TYPE_LABELS: Record<FlightPaxType, string> = { adult: "Adult", child: "Child", infant: "Infant" };
+export const PAX_TITLES: Record<FlightPaxType, FlightPassengerInput["title"][]> = {
+  adult: ["Mr", "Mrs", "Ms"],
+  child: ["Mstr", "Miss"],
+  infant: ["Mstr", "Miss"],
+};
+
+/** Why a party can't be booked together, or null. */
+export function partyError(adults: number, children: number, infants: number): string | null {
+  if (adults < 1) return "At least one adult must travel";
+  if (adults + children > FLIGHT_MAX_SEATED) return `You can book up to ${FLIGHT_MAX_SEATED} seats at a time`;
+  if (infants > adults) return "Each infant needs an adult to travel with";
+  return null;
+}
+
+/** "2 adults, 1 child". */
+export function partyLabel(adults: number, children: number, infants: number): string {
+  const n = (x: number, one: string, many: string) => (x > 0 ? `${x} ${x === 1 ? one : many}` : "");
+  return [n(adults, "adult", "adults"), n(children, "child", "children"), n(infants, "infant", "infants")].filter(Boolean).join(", ");
+}
+
+/** First departure, last arrival, stops and flight numbers of an itinerary. */
+export function flightTrip(segments: readonly FlightSegment[]) {
+  const first = segments[0]!;
+  const last = segments[segments.length - 1]!;
+  const stops = segments.length - 1;
+  return {
+    first,
+    last,
+    stops,
+    departsAt: first.departs_at,
+    arrivesAt: last.arrives_at,
+    numbers: segments.map((s) => s.flight_no).join(", "),
+    stopsLabel: stops === 0 ? "Non-stop" : `${stops} ${stops === 1 ? "stop" : "stops"} · ${segments.slice(0, -1).map((s) => s.to_city).join(", ")}`,
+  };
+}
+
+/** Offers of the same flights as one group (one row per fare, cheapest first). */
+export function groupFlightOffers(offers: readonly FlightOffer[]): { key: string; offers: FlightOffer[] }[] {
+  const groups = new Map<string, FlightOffer[]>();
+  for (const o of offers) {
+    const key = o.segments.map((s) => `${s.flight_no}@${s.departs_at}`).join("|");
+    groups.set(key, [...(groups.get(key) ?? []), o]);
+  }
+  return [...groups].map(([key, list]) => ({ key, offers: [...list].sort((a, b) => a.total_paise - b.total_paise) }));
+}
+
+/** The fare of the whole party, line by line, as the airline breaks it down. */
+export function flightFareLines(fares: readonly FlightFare[]): { label: string; paise: number }[] {
+  const sum = (k: "base_paise" | "fuel_paise" | "airport_fees_paise" | "other_taxes_paise" | "gst_paise") => fares.reduce((a, f) => a + f[k], 0);
+  return [
+    { label: "Base fare", paise: sum("base_paise") },
+    { label: "Fuel surcharge", paise: sum("fuel_paise") },
+    { label: "Airport fees", paise: sum("airport_fees_paise") },
+    { label: "Other taxes and charges", paise: sum("other_taxes_paise") },
+    { label: "GST on fare", paise: sum("gst_paise") },
+  ].filter((l) => l.paise > 0);
+}
+
+/** The fare's cancellation rules as lines, earliest first. */
+export function flightRuleLines(rules: FlightRules): string[] {
+  const t = [...rules.tiers].sort((a, b) => b.hours_before - a.hours_before);
+  if (t.length === 0) return ["This ticket can't be cancelled online."];
+  const lines = t.map((x, i) => {
+    const charge = !rules.refundable
+      ? "base fare and fuel surcharge aren't refunded"
+      : x.charge_paise === 0
+        ? "no airline charge"
+        : `airline charge of up to ${formatPaise(x.charge_paise)} per traveller`;
+    if (i === 0) return `${hrs(x.hours_before)} or more before departure: ${charge}`;
+    return `${x.hours_before} to ${hrs(t[i - 1]!.hours_before)} before departure: ${charge}`;
+  });
+  const min = t[t.length - 1]!.hours_before;
+  if (min > 0) lines.push(`Less than ${hrs(min)} before departure: can't be cancelled online`);
+  lines.push("Airport fees and other statutory charges are always refunded. The airline's charge is never more than the base fare plus fuel surcharge.");
+  return lines;
+}
+
+/** How a cancellation refund adds up (negative = kept by the airline). */
+export function flightRefundLines(r: FlightRefund): { label: string; paise: number }[] {
+  return [
+    { label: "Base fare and fuel surcharge", paise: r.fare_paise },
+    { label: "Airline's cancellation charge", paise: -r.charge_paise },
+    { label: "Airport fees and other statutory charges", paise: r.statutory_paise },
+    { label: "GST refunded with the fare", paise: r.gst_refund_paise },
+  ].filter((l) => l.paise !== 0);
+}
+
+/** Each flight of a schedule change: "6E 201: Fri, 2 Jan, 6:00 AM → Fri, 2 Jan, 8:30 AM". */
+export function scheduleChangeLines(b: Pick<FlightBooking, "segments">, c: FlightBooking["schedule_changes"][number]): string[] {
+  const at = (iso: string) => `${formatShowDate(iso)}, ${formatShowTime(iso)}`;
+  return c.new.flatMap((n, i) => {
+    const o = c.old[i];
+    if (!o || (o.departs_at === n.departs_at && o.arrives_at === n.arrives_at)) return [];
+    const no = b.segments[i]?.flight_no ?? `Flight ${i + 1}`;
+    return [`${no}: departs ${at(n.departs_at)} (was ${at(o.departs_at)}), arrives ${at(n.arrives_at)} (was ${at(o.arrives_at)})`];
+  });
+}
+
+export type FlightPaxForm = { type: FlightPaxType; title: string; first_name: string; last_name: string; dob: string };
+
+/** First problem with the travellers before they're sent, or null. The API checks again. */
+export function flightPaxError(pax: readonly FlightPaxForm[], travelDate: string): string | null {
+  const name = /^[A-Za-z]([A-Za-z .'-]*[A-Za-z.])?$/;
+  const seen = new Set<string>();
+  const count: Record<string, number> = {};
+  for (const p of pax) {
+    count[p.type] = (count[p.type] ?? 0) + 1;
+    const who = `${PAX_TYPE_LABELS[p.type]} ${count[p.type]}`;
+    if (!p.title) return `${who}: pick a title`;
+    if (!name.test(p.first_name.trim())) return `${who}: enter the first name exactly as on the ID (letters only)`;
+    if (!name.test(p.last_name.trim())) return `${who}: enter the last name exactly as on the ID (letters only). With a single name, enter it in both boxes.`;
+    const full = `${p.first_name.trim()} ${p.last_name.trim()}`.toLowerCase();
+    if (seen.has(full)) return `${who}: two travellers have the same name. Airlines refuse this in one booking: book them separately.`;
+    seen.add(full);
+    if (p.type === "adult") continue;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(p.dob) || Number.isNaN(Date.parse(p.dob)) || p.dob > istToday()) return `${who}: enter the date of birth`;
+    const [min, max] = p.type === "child" ? [2, 11] : [0, 1];
+    let age = Number(travelDate.slice(0, 4)) - Number(p.dob.slice(0, 4));
+    if (travelDate.slice(5) < p.dob.slice(5)) age--;
+    if (age < min || age > max) {
+      return `${who}: ${p.type === "child" ? "a child is 2 to 11 years old" : "an infant is under 2 years old"} on the day of travel. Search again with the right traveller types.`;
+    }
+  }
+  return null;
+}
+
+export const FLIGHT_CANCEL_REASONS: Record<string, string> = {
+  user: "You cancelled this ticket.",
+  ticket_failed: "The airline couldn't issue your ticket. You get a full refund, including the convenience fee.",
+  operator_cancelled: "The airline cancelled this flight. You get a full refund, including the convenience fee.",
+  fare_changed: "The fare went up before your ticket was issued. Everything you paid is being refunded, including the convenience fee.",
+  schedule_change: "You cancelled after the airline moved this flight. You get a full refund, including the convenience fee.",
+  late_payment: "Your payment arrived after the time to pay ran out. It's being refunded in full.",
+  amount_mismatch: "There was a problem with the payment amount. It's being refunded in full.",
+  admin: "Cancelled by support.",
+};
+
 export const TRAVEL_ORDER_STATUS_LABELS: Record<TravelOrderStatus, string> = {
   held: "Held",
   expired: "Expired",
   ticketing: "Issuing ticket",
+  fare_changed: "Fare rose: waiting for customer",
   confirmed: "Ticketed",
   failed: "Failed",
   needs_attention: "Needs attention",
   cancelled: "Cancelled",
-  operator_cancelled: "Cancelled by operator",
+  operator_cancelled: "Cancelled by operator / airline",
 };
 
 /** Label for a booking's vertical in lists. */
-export const VERTICAL_LABELS: Record<Vertical, string> = { movie: "Movie", event: "Event", restaurant: "Table", bus: "Bus" };
+export const VERTICAL_LABELS: Record<Vertical, string> = { movie: "Movie", event: "Event", restaurant: "Table", bus: "Bus", flight: "Flight" };
 
 export const BOOKING_STATUS_LABELS: Record<BookingStatus, string> = {
   pending_payment: "Payment pending",

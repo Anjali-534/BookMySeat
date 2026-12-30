@@ -82,6 +82,15 @@ func (c *BusConfig) backoff() []time.Duration {
 // call runs one supplier call and logs it (outside any transaction, so the
 // log survives a rollback). No passenger data is logged.
 func call[T any](ctx context.Context, s *Service, orderID *uuid.UUID, op, ref string, fn func() (T, error)) (T, error) {
+	name := "unknown"
+	if s.cfg.Bus != nil && s.cfg.Bus.Provider != nil {
+		name = s.cfg.Bus.Provider.Name()
+	}
+	return callAs(ctx, s, name, orderID, op, ref, fn)
+}
+
+// callAs is call for a named supplier.
+func callAs[T any](ctx context.Context, s *Service, supplier string, orderID *uuid.UUID, op, ref string, fn func() (T, error)) (T, error) {
 	start := time.Now()
 	v, err := fn()
 	var msg *string
@@ -96,12 +105,8 @@ func call[T any](ctx context.Context, s *Service, orderID *uuid.UUID, op, ref st
 	if ref != "" {
 		refp = &ref
 	}
-	name := "unknown"
-	if s.cfg.Bus != nil && s.cfg.Bus.Provider != nil {
-		name = s.cfg.Bus.Provider.Name()
-	}
 	if e := s.q.InsertTravelCall(context.WithoutCancel(ctx), db.InsertTravelCallParams{
-		OrderID: orderID, Supplier: name, Op: op, Ref: refp, Outcome: bus.Outcome(err), Error: msg,
+		OrderID: orderID, Supplier: supplier, Op: op, Ref: refp, Outcome: bus.Outcome(err), Error: msg,
 		DurationMs: int32(time.Since(start).Milliseconds()),
 	}); e != nil {
 		s.log.Error("travel call log failed", "err", e)
@@ -278,6 +283,9 @@ func (s *Service) HoldBus(ctx context.Context, userID uuid.UUID, r BusHoldReq) (
 	if bal-blk.NetPaise < bc.WalletMin {
 		s.log.Error("supplier wallet low: bus bookings refused until it is topped up", "supplier", p.Name(),
 			"balance_paise", bal, "needed_paise", blk.NetPaise, "min_paise", bc.WalletMin)
+		if err := s.walletSeen(ctx, p.Name(), bc.WalletMin, bal, blk.NetPaise); err != nil {
+			s.log.Error("wallet alert", "err", err)
+		}
 		return nil, errBusUnavailable
 	}
 
@@ -310,7 +318,7 @@ func (s *Service) HoldBus(ctx context.Context, userID uuid.UUID, r BusHoldReq) (
 		return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			q := s.q.WithTx(tx)
 			o, err := q.InsertTravelOrder(ctx, db.InsertTravelOrderParams{
-				UserID: userID, Supplier: p.Name(), TripID: r.TripID, BlockKey: blk.Key, BlockExpiresAt: blk.ExpiresAt,
+				Vertical: VerticalBus, UserID: userID, Supplier: p.Name(), TripID: r.TripID, BlockKey: blk.Key, BlockExpiresAt: blk.ExpiresAt,
 				OperatorName: l.Trip.Operator, OperatorEntityType: entityOrUnknown(l.Trip.OperatorEntity), BusType: l.Trip.BusType,
 				Origin: l.Trip.Origin, Destination: l.Trip.Destination, DepartsAt: l.Trip.DepartsAt, ArrivesAt: l.Trip.ArrivesAt,
 				BoardingPoint: bpt, DroppingPoint: dpt, CancellationPolicy: pol,
@@ -457,20 +465,20 @@ func (s *Service) BusConfirmJob(ctx context.Context, payload json.RawMessage) er
 		}
 		switch st.State {
 		case bus.StateConfirmed:
-			return s.busTicketed(ctx, p.BookingID, st.Ref, st.PNR, nil, "")
+			return s.ticketed(ctx, p.BookingID, st.Ref, st.PNR, nil, "")
 		case bus.StateFailed, bus.StateNotFound:
-			return s.busFailed(ctx, p.BookingID, "supplier: not ticketed ("+st.State+")", nil, "")
+			return s.ticketFailed(ctx, p.BookingID, "supplier: not ticketed ("+st.State+")", nil, "")
 		case bus.StateCancelled:
-			return s.busAttention(ctx, oid, "The supplier reports this ticket cancelled before we recorded it")
+			return s.needsAttention(ctx, oid, "The supplier reports this ticket cancelled before we recorded it")
 		}
 	}
 	t, err := call(ctx, s, &oid, "confirm", o.BlockKey, func() (*bus.Ticket, error) { return bc.Provider.Confirm(ctx, o.BlockKey) })
 	var rj *bus.RejectedError
 	switch {
 	case err == nil:
-		return s.busTicketed(ctx, p.BookingID, t.Ref, t.PNR, nil, "")
+		return s.ticketed(ctx, p.BookingID, t.Ref, t.PNR, nil, "")
 	case errors.As(err, &rj):
-		return s.busFailed(ctx, p.BookingID, rj.Reason, nil, "")
+		return s.ticketFailed(ctx, p.BookingID, rj.Reason, nil, "")
 	}
 	msg := err.Error()
 	_ = s.q.NoteTravelOrderError(ctx, db.NoteTravelOrderErrorParams{ID: oid, LastError: &msg})
@@ -486,7 +494,7 @@ func (s *Service) busScheduleCheck(ctx context.Context, bookingID uuid.UUID, n i
 		if err != nil {
 			return err
 		}
-		return s.busAttention(ctx, *b.TravelOrderID, fmt.Sprintf(
+		return s.needsAttention(ctx, *b.TravelOrderID, fmt.Sprintf(
 			"The supplier hasn't confirmed or refused after %d checks. Check the supplier's panel, then confirm the ticket (with its PNR) or refund.", n))
 	}
 	return enqueue(ctx, s.q, JobBusStatus, busPayload{BookingID: bookingID, N: n},
@@ -524,26 +532,23 @@ func (s *Service) BusStatusJob(ctx context.Context, payload json.RawMessage) err
 	}
 	switch st.State {
 	case bus.StateConfirmed:
-		return s.busTicketed(ctx, p.BookingID, st.Ref, st.PNR, nil, "")
+		return s.ticketed(ctx, p.BookingID, st.Ref, st.PNR, nil, "")
 	case bus.StateFailed, bus.StateNotFound:
-		return s.busFailed(ctx, p.BookingID, "supplier: not ticketed ("+st.State+")", nil, "")
+		return s.ticketFailed(ctx, p.BookingID, "supplier: not ticketed ("+st.State+")", nil, "")
 	case bus.StateCancelled:
-		return s.busAttention(ctx, oid, "The supplier reports this ticket cancelled before we recorded it")
+		return s.needsAttention(ctx, oid, "The supplier reports this ticket cancelled before we recorded it")
 	}
 	return s.busScheduleCheck(ctx, p.BookingID, p.N+1)
 }
 
-func (s *Service) busAttention(ctx context.Context, orderID uuid.UUID, reason string) error {
-	_, err := s.q.MarkTravelOrderAttention(ctx, db.MarkTravelOrderAttentionParams{ID: orderID, Reason: &reason})
-	if err == nil {
-		s.log.Error("bus order needs attention", "order_id", orderID, "reason", reason)
-	}
-	return err
+// needsAttention hands an order to the admins, in its own transaction.
+func (s *Service) needsAttention(ctx context.Context, orderID uuid.UUID, reason string) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return s.attention(ctx, s.q.WithTx(tx), orderID, reason) })
 }
 
-// busTicketed records the issued ticket: booking confirmed, wallet debited,
+// ticketed records the issued ticket: booking confirmed, wallet debited,
 // customer told. Safe to call twice.
-func (s *Service) busTicketed(ctx context.Context, bookingID uuid.UUID, ref, pnr string, by *uuid.UUID, note string) error {
+func (s *Service) ticketed(ctx context.Context, bookingID uuid.UUID, ref, pnr string, by *uuid.UUID, note string, after ...txHook) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		b, err := q.GetBookingForUpdate(ctx, bookingID)
@@ -559,10 +564,18 @@ func (s *Service) busTicketed(ctx context.Context, bookingID uuid.UUID, ref, pnr
 		if err != nil || n == 0 {
 			return err
 		}
+		if b.Status == "confirmed" {
+			// We already showed it confirmed and the supplier (or an admin)
+			// says the ticket is good after all: nothing else changes.
+			if err := closeAttention(ctx, q, o.ID, by, note); err != nil {
+				return err
+			}
+			return runHooks(ctx, q, after)
+		}
 		if b.Status != "processing" {
 			// Paid, then cancelled/refunded meanwhile (an admin refund raced a
 			// late supplier answer): the ticket exists but the money went back.
-			return s.busAttention(ctx, o.ID, "Ticketed by the supplier after the booking was "+b.Status+": cancel the ticket at the supplier")
+			return s.attention(ctx, q, o.ID, "Ticketed by the supplier after the booking was "+b.Status+": cancel the ticket at the supplier")
 		}
 		if _, err := q.ConfirmBooking(ctx, db.ConfirmBookingParams{ID: b.ID}); err != nil {
 			return err
@@ -571,13 +584,20 @@ func (s *Service) busTicketed(ctx context.Context, bookingID uuid.UUID, ref, pnr
 			OrderID: &o.ID, Note: b.Code}); err != nil {
 			return err
 		}
-		return notifyConfirmed(ctx, q, b.ID)
+		if err := closeAttention(ctx, q, o.ID, by, note); err != nil {
+			return err
+		}
+		if err := notifyConfirmed(ctx, q, b.ID); err != nil {
+			return err
+		}
+		return runHooks(ctx, q, after)
 	})
 }
 
-// busFailed: the supplier definitely didn't ticket. The booking is cancelled
-// and everything paid (fee included) refunded.
-func (s *Service) busFailed(ctx context.Context, bookingID uuid.UUID, reason string, by *uuid.UUID, note string) error {
+// ticketFailed: the supplier definitely didn't ticket. The booking is cancelled
+// and everything paid (fee included) refunded. That includes a booking we
+// already showed as confirmed (an admin refunding a ticket the supplier lost).
+func (s *Service) ticketFailed(ctx context.Context, bookingID uuid.UUID, reason string, by *uuid.UUID, note string, after ...txHook) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		b, err := q.GetBookingForUpdate(ctx, bookingID)
@@ -586,15 +606,19 @@ func (s *Service) busFailed(ctx context.Context, bookingID uuid.UUID, reason str
 		}
 		n, err := q.MarkTravelOrderFailed(ctx, db.MarkTravelOrderFailedParams{ID: *b.TravelOrderID, LastError: &reason,
 			ResolvedBy: by, ResolutionNote: strPtr(note)})
-		if err != nil || n == 0 || b.Status != "processing" {
+		if err != nil || n == 0 {
 			return err
 		}
-		pay, err := q.GetCapturedPaymentForBooking(ctx, b.ID)
-		if err != nil {
+		if err := closeAttention(ctx, q, *b.TravelOrderID, by, note); err != nil {
 			return err
 		}
-		_, err = s.giveUp(ctx, q, b, "ticket_failed", *pay.ProviderPaymentID, pay.AmountPaise, "ticket_failed")
-		return err
+		if b.Status != "processing" && b.Status != "confirmed" {
+			return runHooks(ctx, q, after) // the money already went back
+		}
+		if err := s.giveUpAll(ctx, q, b, "ticket_failed", "ticket_failed"); err != nil {
+			return err
+		}
+		return runHooks(ctx, q, after)
 	})
 }
 
@@ -711,9 +735,9 @@ func (s *Service) cancelBus(ctx context.Context, userID, bookingID uuid.UUID) (d
 	return out, err
 }
 
-// busOperatorCancelled: the operator cancelled a ticketed trip. Everything
+// operatorCancelled: the operator cancelled a ticketed trip. Everything
 // paid (fee included) is refunded.
-func (s *Service) busOperatorCancelled(ctx context.Context, bookingID uuid.UUID, walletCredit int64) error {
+func (s *Service) operatorCancelled(ctx context.Context, bookingID uuid.UUID, walletCredit int64, after ...txHook) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		b, err := q.GetBookingForUpdate(ctx, bookingID)
@@ -734,16 +758,55 @@ func (s *Service) busOperatorCancelled(ctx context.Context, bookingID uuid.UUID,
 			OrderID: &o.ID, Note: b.Code + " cancelled by operator"}); err != nil {
 			return err
 		}
-		pay, err := q.GetCapturedPaymentForBooking(ctx, b.ID)
-		if err != nil {
+		if err := s.giveUpAll(ctx, q, b, "operator_cancelled", "operator_cancelled"); err != nil {
 			return err
 		}
-		_, err = s.giveUp(ctx, q, b, "operator_cancelled", *pay.ProviderPaymentID, pay.AmountPaise, "operator_cancelled")
-		return err
+		if err := closeAttention(ctx, q, o.ID, nil, "Cancelled by the operator"); err != nil {
+			return err
+		}
+		return runHooks(ctx, q, after)
 	})
 }
 
 // ---------- reconciliation & purge ----------
+
+var errTravelOff = errf(http.StatusNotFound, "feature_disabled", "Travel bookings aren't available")
+
+// sells: this vertical is switched on in this process.
+func (s *Service) sells(vertical string) bool {
+	switch vertical {
+	case VerticalBus:
+		return s.cfg.Bus != nil
+	case VerticalFlight:
+		return s.cfg.Flight != nil
+	}
+	return false
+}
+
+// supplierStatus asks the order's own supplier what happened to it.
+func (s *Service) supplierStatus(ctx context.Context, o db.TravelOrder) (*bus.Status, error) {
+	if o.Vertical == VerticalFlight {
+		p := s.cfg.Flight.Provider
+		return callAs(ctx, s, p.Name(), &o.ID, "status", o.BlockKey, func() (*bus.Status, error) { return p.Status(ctx, o.BlockKey) })
+	}
+	p := s.cfg.Bus.Provider
+	return call(ctx, s, &o.ID, "status", o.BlockKey, func() (*bus.Status, error) { return p.Status(ctx, o.BlockKey) })
+}
+
+// ticketedFrom records a ticket the supplier's Status reported.
+func (s *Service) ticketedFrom(ctx context.Context, bookingID uuid.UUID, o db.TravelOrder, st *bus.Status, by *uuid.UUID, note string, after ...txHook) error {
+	if o.Vertical == VerticalFlight {
+		return s.flightTicketed(ctx, bookingID, st.Ref, st.PNR, st.TicketNumbers, st.NetPaise, by, note, after...)
+	}
+	return s.ticketed(ctx, bookingID, st.Ref, st.PNR, by, note, after...)
+}
+
+func operatorWord(vertical string) string {
+	if vertical == VerticalFlight {
+		return "The airline"
+	}
+	return "The operator"
+}
 
 type ReconNote struct {
 	OrderID uuid.UUID `json:"order_id"`
@@ -761,14 +824,14 @@ type ReconSummary struct {
 	Notes   []ReconNote `json:"notes"`
 }
 
-// ReconcileBus compares our open orders with the supplier: operator
+// ReconcileTravel compares our open bus and flight orders with the suppliers: operator
 // cancellations are refunded, stuck orders settled, mismatches flagged.
-func (s *Service) ReconcileBus(ctx context.Context) (ReconSummary, error) {
-	bc, err := s.busCfg()
-	if err != nil {
-		return ReconSummary{}, err
+func (s *Service) ReconcileTravel(ctx context.Context) (ReconSummary, error) {
+	if s.cfg.Bus == nil && s.cfg.Flight == nil {
+		return ReconSummary{}, errTravelOff
 	}
 	sum := ReconSummary{Notes: []ReconNote{}}
+	var err error
 	if sum.RunID, err = s.q.InsertReconRun(ctx); err != nil {
 		return sum, err
 	}
@@ -787,8 +850,10 @@ func (s *Service) ReconcileBus(ctx context.Context) (ReconSummary, error) {
 			sum.Errors++
 			continue
 		}
-		oid := o.ID
-		st, err := call(ctx, s, &oid, "status", o.BlockKey, func() (*bus.Status, error) { return bc.Provider.Status(ctx, o.BlockKey) })
+		if !s.sells(o.Vertical) {
+			continue // that vertical is switched off here
+		}
+		st, err := s.supplierStatus(ctx, o)
 		if err != nil {
 			sum.Errors++
 			continue
@@ -798,17 +863,30 @@ func (s *Service) ReconcileBus(ctx context.Context) (ReconSummary, error) {
 			sum.Changed++
 			sum.Notes = append(sum.Notes, ReconNote{OrderID: o.ID, Code: b.Code, From: o.Status, To: to, Detail: detail})
 		}
+		// Alerts are written in the same transaction as the fix.
+		alert := func(detail string) txHook {
+			return func(ctx context.Context, q *db.Queries) error { return mismatch(ctx, q, o.ID, b.Code, detail, true) }
+		}
 		switch o.Status {
 		case "confirmed":
 			switch {
 			case st.State == bus.StateCancelled && st.CancelledBy == "operator":
-				if err := s.busOperatorCancelled(ctx, b.ID, o.SupplierNetPaise); err != nil {
+				if err := s.operatorCancelled(ctx, b.ID, o.SupplierNetPaise, alert(operatorWord(o.Vertical)+" cancelled the trip. The customer was refunded in full.")); err != nil {
 					sum.Errors++
 					continue
 				}
-				note("operator_cancelled", "The operator cancelled the trip: full refund, fee included")
+				note("operator_cancelled", operatorWord(o.Vertical)+" cancelled the trip: full refund, fee included")
+			case st.State == bus.StateConfirmed && o.Vertical == VerticalFlight:
+				detail, err := s.flightUpdates(ctx, b, o, st)
+				if err != nil {
+					sum.Errors++
+					continue
+				}
+				if detail != "" {
+					note("confirmed", detail)
+				}
 			case st.State == bus.StateFailed || st.State == bus.StateNotFound || st.State == bus.StateCancelled:
-				if err := s.busAttention(ctx, o.ID, "The supplier reports this ticket as "+st.State+" ("+st.CancelledBy+") but we show it confirmed"); err != nil {
+				if err := s.needsAttention(ctx, o.ID, "The supplier reports this ticket as "+st.State+" ("+st.CancelledBy+") but we show it confirmed"); err != nil {
 					sum.Errors++
 					continue
 				}
@@ -817,13 +895,17 @@ func (s *Service) ReconcileBus(ctx context.Context) (ReconSummary, error) {
 		case "ticketing", "needs_attention":
 			switch st.State {
 			case bus.StateConfirmed:
-				if err := s.busTicketed(ctx, b.ID, st.Ref, st.PNR, nil, "reconciliation"); err != nil {
+				if err := s.ticketedFrom(ctx, b.ID, o, st, nil, "reconciliation", alert("The supplier had ticketed this order; the booking is now confirmed.")); err != nil {
 					sum.Errors++
 					continue
 				}
 				note("confirmed", "The supplier had ticketed it")
 			case bus.StateFailed, bus.StateNotFound:
-				if err := s.busFailed(ctx, b.ID, "supplier: not ticketed ("+st.State+")", nil, "reconciliation"); err != nil {
+				if b.Status == "confirmed" {
+					continue // the customer was told it's confirmed: an admin decides
+				}
+				if err := s.ticketFailed(ctx, b.ID, "supplier: not ticketed ("+st.State+")", nil, "reconciliation",
+					alert("The supplier never ticketed this order. The customer was refunded in full.")); err != nil {
 					sum.Errors++
 					continue
 				}
@@ -831,13 +913,57 @@ func (s *Service) ReconcileBus(ctx context.Context) (ReconSummary, error) {
 			}
 		}
 	}
+	s.verifySettled(ctx, &sum)
 	raw, _ := json.Marshal(sum.Notes)
 	err = s.q.FinishReconRun(ctx, db.FinishReconRunParams{ID: sum.RunID, Checked: int32(sum.Checked), Changed: int32(sum.Changed),
 		Errors: int32(sum.Errors), Notes: raw})
 	if sum.Changed > 0 || sum.Errors > 0 {
-		s.log.Info("bus reconciliation", "checked", sum.Checked, "changed", sum.Changed, "errors", sum.Errors)
+		s.log.Info("travel reconciliation", "checked", sum.Checked, "changed", sum.Changed, "errors", sum.Errors)
 	}
 	return sum, err
+}
+
+// verifySettled looks for live supplier tickets on orders we refunded: we
+// would be paying for a seat nobody has. There is no safe automatic fix, so an
+// admin cancels it at the supplier and closes the alert.
+func (s *Service) verifySettled(ctx context.Context, sum *ReconSummary) {
+	ids, err := s.q.ListSettledOrdersToVerify(ctx)
+	if err != nil {
+		sum.Errors++
+		return
+	}
+	for _, id := range ids {
+		o, err := s.q.GetTravelOrder(ctx, id)
+		if err != nil {
+			sum.Errors++
+			continue
+		}
+		if !s.sells(o.Vertical) {
+			continue
+		}
+		st, err := s.supplierStatus(ctx, o)
+		if err != nil {
+			sum.Errors++
+			continue
+		}
+		sum.Checked++
+		if st.State != bus.StateConfirmed {
+			continue
+		}
+		if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			q := s.q.WithTx(tx)
+			b, err := q.GetBookingForTravelOrder(ctx, &id)
+			if err != nil {
+				return err
+			}
+			detail := "We refunded this booking, but the supplier has a live ticket (" + st.Ref + "). Cancel it at the supplier, then close this alert."
+			sum.Changed++
+			sum.Notes = append(sum.Notes, ReconNote{OrderID: id, Code: b.Code, From: o.Status, To: o.Status, Detail: detail})
+			return mismatch(ctx, q, id, b.Code, detail, false)
+		}); err != nil {
+			sum.Errors++
+		}
+	}
 }
 
 // PurgeTravelPII removes passenger names, ID numbers and contact details
@@ -849,13 +975,9 @@ func (s *Service) PurgeTravelPII(ctx context.Context) (int, error) {
 
 // ---------- admin ----------
 
-// recheckBus asks the supplier now (admin) and settles the order if the
+// recheckOrder asks the supplier now (admin) and settles the order if the
 // answer is definite.
-func (s *Service) recheckBus(ctx context.Context, bookingID uuid.UUID) error {
-	bc, err := s.busCfg()
-	if err != nil {
-		return err
-	}
+func (s *Service) recheckOrder(ctx context.Context, bookingID uuid.UUID) error {
 	b, err := s.q.GetBookingByID(ctx, bookingID)
 	if err != nil {
 		return err
@@ -867,26 +989,25 @@ func (s *Service) recheckBus(ctx context.Context, bookingID uuid.UUID) error {
 	if o.Status != "ticketing" && o.Status != "needs_attention" {
 		return errf(http.StatusConflict, "not_resolvable", "Only orders waiting for a ticket can be re-checked")
 	}
-	oid := o.ID
-	st, err := call(ctx, s, &oid, "status", o.BlockKey, func() (*bus.Status, error) { return bc.Provider.Status(ctx, o.BlockKey) })
+	if !s.sells(o.Vertical) {
+		return errTravelOff
+	}
+	st, err := s.supplierStatus(ctx, o)
 	if err != nil {
-		return errf(http.StatusBadGateway, "bus_unavailable", "The supplier didn't answer. Try again in a minute.")
+		return errf(http.StatusBadGateway, "supplier_unavailable", "The supplier didn't answer. Try again in a minute.")
 	}
 	switch st.State {
 	case bus.StateConfirmed:
-		return s.busTicketed(ctx, b.ID, st.Ref, st.PNR, nil, "admin re-check")
+		return s.ticketedFrom(ctx, b.ID, o, st, nil, "admin re-check")
 	case bus.StateFailed, bus.StateNotFound:
-		return s.busFailed(ctx, b.ID, "supplier: not ticketed ("+st.State+")", nil, "admin re-check")
+		return s.ticketFailed(ctx, b.ID, "supplier: not ticketed ("+st.State+")", nil, "admin re-check")
 	}
 	return nil
 }
 
-// ResolveBus is an admin's decision on an order stuck in needs_attention
+// ResolveOrder is an admin's decision on an order stuck in needs_attention
 // (or still ticketing): confirm (with the supplier's ticket ref) or refund.
-func (s *Service) ResolveBus(ctx context.Context, adminID, orderID uuid.UUID, action, ref, pnr, note string) error {
-	if _, err := s.busCfg(); err != nil {
-		return err
-	}
+func (s *Service) ResolveOrder(ctx context.Context, adminID, orderID uuid.UUID, action, ref, pnr, note string) error {
 	o, err := s.q.GetTravelOrder(ctx, orderID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
@@ -906,9 +1027,9 @@ func (s *Service) ResolveBus(ctx context.Context, adminID, orderID uuid.UUID, ac
 		if strings.TrimSpace(ref) == "" {
 			return invalid("ticket_ref_required", "Enter the supplier's ticket number", "ticket_ref")
 		}
-		return s.busTicketed(ctx, b.ID, strings.TrimSpace(ref), strings.TrimSpace(pnr), &adminID, note)
+		return s.ticketed(ctx, b.ID, strings.TrimSpace(ref), strings.TrimSpace(pnr), &adminID, note)
 	case "refund":
-		return s.busFailed(ctx, b.ID, "refunded by admin", &adminID, note)
+		return s.ticketFailed(ctx, b.ID, "refunded by admin", &adminID, note)
 	}
 	return invalid("invalid_action", "Action must be confirm or refund", "action")
 }

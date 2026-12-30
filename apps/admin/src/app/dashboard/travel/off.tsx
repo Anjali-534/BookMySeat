@@ -1,8 +1,8 @@
-/** Shown when the API answers 404 feature_disabled (FEATURE_BUS is off). */
-export function BusOff() {
+/** Shown when the API answers 404 feature_disabled (the vertical, or both, are off). */
+export function TravelOff() {
   return (
     <p className="rounded-card border border-dashed border-line bg-surface p-6 text-sm text-muted">
-      Bus booking is turned off on this API (FEATURE_BUS=false). Turn it on to see travel orders, the supplier wallet and reconciliation.
+      This is turned off on this API. Set FEATURE_BUS or FEATURE_FLIGHTS to true to see travel orders, supplier wallets and reconciliation.
     </p>
   );
 }

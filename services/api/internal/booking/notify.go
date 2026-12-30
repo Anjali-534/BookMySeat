@@ -51,6 +51,8 @@ func notifyConfirmed(ctx context.Context, q *db.Queries, bookingID uuid.UUID) er
 		return notifyReservationConfirmed(ctx, q, b, data)
 	case VerticalBus:
 		return notifyBusConfirmed(ctx, q, b, data)
+	case VerticalFlight:
+		return notifyFlightConfirmed(ctx, q, b, data)
 	}
 	if err := notify.Enqueue(ctx, q, notify.Message{
 		UserID: b.UserID, BookingID: b.ID, Kind: notify.KindConfirmed, Key: "confirmed:" + b.ID.String(), Data: data,
@@ -81,6 +83,15 @@ var cancelText = map[string]string{
 	"operator_cancelled": "The operator cancelled this trip. Everything you paid (%s) is being refunded, convenience fee included.",
 }
 
+var flightCancelText = map[string]string{
+	"user":               "You cancelled this flight. Your refund of %s is on its way; it must reach you within 14 working days.",
+	"schedule_change":    "You cancelled after the airline changed the schedule. Everything you paid (%s) is being refunded, convenience fee included.",
+	"ticket_failed":      "The airline couldn't issue your ticket. Everything you paid (%s) is being refunded, convenience fee included.",
+	"fare_changed":       "The fare went up and the difference wasn't paid, so no ticket was issued. Everything you paid (%s) is being refunded, convenience fee included.",
+	"operator_cancelled": "The airline cancelled this flight. Everything you paid (%s) is being refunded, convenience fee included.",
+	"late_payment":       "Your payment arrived after the fare could no longer be kept, so it's being refunded in full (%s).",
+}
+
 func notifyCancelled(ctx context.Context, q *db.Queries, bookingID uuid.UUID, reason string, refundPaise int64) error {
 	b, err := q.GetBookingNotifyInfo(ctx, bookingID)
 	if err != nil {
@@ -92,6 +103,9 @@ func notifyCancelled(ctx context.Context, q *db.Queries, bookingID uuid.UUID, re
 	tmpl, ok := cancelText[reason]
 	if !ok {
 		tmpl = "Your booking was cancelled. Refund: %s."
+	}
+	if t := flightCancelText[reason]; t != "" && b.Vertical == VerticalFlight {
+		tmpl = t
 	}
 	if b.Vertical == VerticalRestaurant {
 		if err := notifyPartnerReservation(ctx, q, b.ID, notify.KindPartnerReservationCancelled, reason, refundPaise); err != nil {

@@ -35,8 +35,7 @@ func NewBusHandler(svc *Service, rdb *redis.Client, enabled bool) *BusHandler {
 // GET /api/v1/features
 func (h *BusHandler) Features(c *gin.Context) {
 	c.Header("Cache-Control", "public, max-age=60")
-	// Flights arrive in Phase 3B: off until then, whatever the flag says.
-	c.JSON(http.StatusOK, gin.H{"bus": h.enabled, "flights": false})
+	c.JSON(http.StatusOK, gin.H{"bus": h.enabled, "flights": h.svc.cfg.Flight != nil})
 }
 
 func (h *BusHandler) on(c *gin.Context) bool {
@@ -201,11 +200,62 @@ func (h *BusHandler) audit(c *gin.Context, action, entity, id string, data any) 
 	}
 }
 
-// GET /api/v1/admin/travel/orders?status=&code=
+// POST /api/v1/dev/bus/faults: make the mock supplier misbehave (dev only;
+// the route exists only with DEV_FAULT_INJECTION).
+func (h *BusHandler) DevFaults(c *gin.Context) {
+	bc, err := h.svc.busCfg()
+	if err != nil {
+		Fail(c, err)
+		return
+	}
+	m, ok := bc.Provider.(*bus.Mock)
+	if !ok {
+		httpx.NotFound(c)
+		return
+	}
+	var req struct {
+		bus.Faults
+		BalancePaise     *int64     `json:"balance_paise"`
+		OperatorCancelID *uuid.UUID `json:"operator_cancel_booking_id"`
+	}
+	if !httpx.BindJSON(c, &req) {
+		return
+	}
+	ctx := c.Request.Context()
+	if err := m.ShareFaults(ctx, req.Faults); err != nil {
+		httpx.Internal(c, err)
+		return
+	}
+	if req.BalancePaise != nil {
+		if err := m.SetBalance(ctx, *req.BalancePaise); err != nil {
+			httpx.Internal(c, err)
+			return
+		}
+	}
+	if req.OperatorCancelID != nil {
+		b, err := h.svc.q.GetBookingForUser(ctx, db.GetBookingForUserParams{ID: *req.OperatorCancelID, UserID: httpx.UserID(c)})
+		if err != nil || b.TravelOrderID == nil {
+			httpx.NotFound(c)
+			return
+		}
+		o, err := h.svc.q.GetTravelOrder(ctx, *b.TravelOrderID)
+		if err == nil {
+			err = m.OperatorCancel(ctx, o.BlockKey)
+		}
+		if err != nil {
+			httpx.Internal(c, err)
+			return
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"faults": req.Faults})
+}
+
+// GET /api/v1/admin/travel/orders?status=&code=&vertical=
 func (h *BusHandler) AdminOrders(c *gin.Context) {
 	ctx := c.Request.Context()
 	rows, err := h.svc.q.ListTravelOrdersAdmin(ctx, db.ListTravelOrdersAdminParams{
 		Status: strPtr(c.Query("status")), Code: strPtr(strings.ToUpper(strings.TrimSpace(c.Query("code")))),
+		Vertical: strPtr(c.Query("vertical")),
 	})
 	if err != nil {
 		httpx.Internal(c, err)
@@ -233,6 +283,20 @@ func (h *BusHandler) AdminOrder(c *gin.Context) {
 	if !ok {
 		return
 	}
+	vertical, err := orderVertical(c.Request.Context(), h.svc.q, id)
+	if err != nil {
+		Fail(c, err)
+		return
+	}
+	if vertical == VerticalFlight {
+		v, err := h.svc.FlightOrderAdmin(c.Request.Context(), id)
+		if err != nil {
+			httpx.Internal(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"vertical": vertical, "flight_order": v})
+		return
+	}
 	v, err := h.svc.BusOrderAdmin(c.Request.Context(), id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.NotFound(c)
@@ -242,7 +306,7 @@ func (h *BusHandler) AdminOrder(c *gin.Context) {
 		httpx.Internal(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"order": v})
+	c.JSON(http.StatusOK, gin.H{"vertical": vertical, "order": v})
 }
 
 type resolveReq struct {
@@ -262,7 +326,7 @@ func (h *BusHandler) AdminResolve(c *gin.Context) {
 	if !httpx.BindJSON(c, &req) {
 		return
 	}
-	if err := h.svc.ResolveBus(c.Request.Context(), httpx.UserID(c), id, req.Action, req.TicketRef, req.PNR, req.Note); err != nil {
+	if err := h.svc.ResolveOrder(c.Request.Context(), httpx.UserID(c), id, req.Action, req.TicketRef, req.PNR, req.Note); err != nil {
 		Fail(c, err)
 		return
 	}
@@ -285,29 +349,33 @@ func (h *BusHandler) AdminRecheck(c *gin.Context) {
 		httpx.Internal(c, err)
 		return
 	}
-	if err := h.svc.recheckBus(c.Request.Context(), b.ID); err != nil {
+	if err := h.svc.recheckOrder(c.Request.Context(), b.ID); err != nil {
 		Fail(c, err)
 		return
 	}
 	h.AdminOrder(c)
 }
 
-// GET /api/v1/admin/travel/wallet
-func (h *BusHandler) AdminWallet(c *gin.Context) {
-	bc, err := h.svc.busCfg()
-	if err != nil {
-		Fail(c, err)
-		return
+// wallet finds the supplier wallet of a vertical (default bus), or answers 404.
+func (h *BusHandler) wallet(c *gin.Context, vertical string) (wallet, bool) {
+	for _, w := range h.svc.wallets() {
+		if w.vertical == verticalOr(vertical, VerticalBus) {
+			return w, true
+		}
 	}
+	Fail(c, errTravelOff)
+	return wallet{}, false
+}
+
+func (h *BusHandler) showWallet(c *gin.Context, w wallet) {
 	ctx := c.Request.Context()
-	p := bc.Provider
-	out := gin.H{"supplier": p.Name(), "min_balance_paise": bc.WalletMin, "balance_paise": nil, "low": false}
-	if bal, err := call(ctx, h.svc, nil, "balance", "", func() (int64, error) { return p.Balance(ctx) }); err != nil {
+	out := gin.H{"vertical": w.vertical, "supplier": w.name, "min_balance_paise": w.min, "balance_paise": nil, "low": false}
+	if bal, err := callAs(ctx, h.svc, w.name, nil, "balance", "", func() (int64, error) { return w.balance(ctx) }); err != nil {
 		out["balance_error"] = "The supplier didn't return a balance"
 	} else {
-		out["balance_paise"], out["low"] = bal, bal < bc.WalletMin
+		out["balance_paise"], out["low"] = bal, bal < w.min
 	}
-	ledger, err := h.svc.q.ListWalletLedger(ctx, db.ListWalletLedgerParams{Supplier: p.Name(), Lim: 100})
+	ledger, err := h.svc.q.ListWalletLedger(ctx, db.ListWalletLedgerParams{Supplier: w.name, Lim: 100})
 	if err != nil {
 		httpx.Internal(c, err)
 		return
@@ -316,42 +384,54 @@ func (h *BusHandler) AdminWallet(c *gin.Context) {
 	c.JSON(http.StatusOK, out)
 }
 
+// GET /api/v1/admin/travel/wallet?vertical=
+func (h *BusHandler) AdminWallet(c *gin.Context) {
+	if w, ok := h.wallet(c, c.Query("vertical")); ok {
+		h.showWallet(c, w)
+	}
+}
+
 type topUpReq struct {
+	Vertical    string `json:"vertical" binding:"omitempty,oneof=bus flight"`
 	AmountPaise int64  `json:"amount_paise" binding:"required,min=100,max=1000000000"`
 	Note        string `json:"note" binding:"required,min=3,max=200"`
 }
 
 // POST /api/v1/admin/travel/wallet/topups: records a top-up made at the
-// supplier (the mock supplier's wallet is credited too).
+// supplier (a mock supplier's wallet is credited too).
 func (h *BusHandler) AdminTopUp(c *gin.Context) {
-	bc, err := h.svc.busCfg()
-	if err != nil {
-		Fail(c, err)
-		return
-	}
 	var req topUpReq
 	if !httpx.BindJSON(c, &req) {
 		return
 	}
+	w, ok := h.wallet(c, req.Vertical)
+	if !ok {
+		return
+	}
 	ctx := c.Request.Context()
-	if m, ok := bc.Provider.(*bus.Mock); ok {
-		if err := m.TopUp(ctx, req.AmountPaise); err != nil {
+	if w.topUp != nil {
+		if err := w.topUp(ctx, req.AmountPaise); err != nil {
 			httpx.Internal(c, err)
 			return
 		}
 	}
 	uid := httpx.UserID(c)
 	var bal *int64
-	if b, err := bc.Provider.Balance(ctx); err == nil {
+	if b, err := w.balance(ctx); err == nil {
 		bal = &b
 	}
-	if _, err := h.svc.q.InsertWalletEntry(ctx, db.InsertWalletEntryParams{Supplier: bc.Provider.Name(), Kind: "topup",
+	if _, err := h.svc.q.InsertWalletEntry(ctx, db.InsertWalletEntryParams{Supplier: w.name, Kind: "topup",
 		AmountPaise: req.AmountPaise, SupplierBalancePaise: bal, Note: req.Note, CreatedBy: &uid}); err != nil {
 		httpx.Internal(c, err)
 		return
 	}
-	h.audit(c, "travel_wallet.topup", "wallet", bc.Provider.Name(), req)
-	h.AdminWallet(c)
+	h.audit(c, "travel_wallet.topup", "wallet", w.name, req)
+	if bal != nil { // closes the low-wallet alert if this was enough
+		if err := h.svc.walletSeen(ctx, w.name, w.min, *bal, 0); err != nil {
+			h.svc.log.Error("wallet alert", "err", err)
+		}
+	}
+	h.showWallet(c, w)
 }
 
 // GET /api/v1/admin/travel/fees
@@ -393,7 +473,7 @@ func (h *BusHandler) AdminPutFee(c *gin.Context) {
 
 // POST /api/v1/admin/travel/reconcile: run reconciliation now.
 func (h *BusHandler) AdminReconcile(c *gin.Context) {
-	sum, err := h.svc.ReconcileBus(c.Request.Context())
+	sum, err := h.svc.ReconcileTravel(c.Request.Context())
 	if err != nil {
 		Fail(c, err)
 		return

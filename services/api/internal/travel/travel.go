@@ -1,5 +1,5 @@
-// Package travel holds the rules shared by the travel verticals (bus now,
-// flights in Phase 3B): the visible convenience fee, the fare's GST
+// Package travel holds the rules shared by the travel verticals (bus and
+// flights): the visible convenience fee, the fare's GST
 // component and who is liable for it, passenger validation and the sealing
 // of passenger ID numbers.
 package travel
@@ -19,6 +19,7 @@ import (
 	"github.com/Anjali-534/bookmyseat/services/api/internal/config"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/pricing"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/travel/bus"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/travel/flight"
 )
 
 // ---------- convenience fee ----------
@@ -164,7 +165,7 @@ func MaskID(last4 *string) *string {
 
 // ---------- ID sealing ----------
 
-// Box seals traveller ID numbers with TRAVEL_PII_KEY (AES-256-GCM). The
+// Box seals traveller ID numbers and dates of birth with TRAVEL_PII_KEY (AES-256-GCM). The
 // passenger id is the associated data, so a sealed value moved to another
 // passenger row doesn't open. (The same construction as the KYC box, with
 // its own key and label.)
@@ -189,25 +190,42 @@ func NewBox(key []byte) (*Box, error) {
 	return &Box{aead: aead}, nil
 }
 
-func boxAAD(passengerID uuid.UUID) []byte {
-	return []byte("bookmyseat-travel:v1:" + passengerID.String() + ":id_number")
+func boxAAD(passengerID uuid.UUID, field string) []byte {
+	return []byte("bookmyseat-travel:v1:" + passengerID.String() + ":" + field)
 }
 
 func (x *Box) Seal(passengerID uuid.UUID, number string) ([]byte, error) {
+	return x.seal(passengerID, "id_number", number)
+}
+
+func (x *Box) Open(passengerID uuid.UUID, sealed []byte) (string, error) {
+	return x.open(passengerID, "id_number", sealed)
+}
+
+// SealDOB / OpenDOB: a child's or infant's date of birth (YYYY-MM-DD).
+func (x *Box) SealDOB(passengerID uuid.UUID, dob string) ([]byte, error) {
+	return x.seal(passengerID, "dob", dob)
+}
+
+func (x *Box) OpenDOB(passengerID uuid.UUID, sealed []byte) (string, error) {
+	return x.open(passengerID, "dob", sealed)
+}
+
+func (x *Box) seal(passengerID uuid.UUID, field, value string) ([]byte, error) {
 	nonce := make([]byte, x.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
 	out := append([]byte{boxVersion}, nonce...)
-	return x.aead.Seal(out, nonce, []byte(number), boxAAD(passengerID)), nil
+	return x.aead.Seal(out, nonce, []byte(value), boxAAD(passengerID, field)), nil
 }
 
-func (x *Box) Open(passengerID uuid.UUID, sealed []byte) (string, error) {
+func (x *Box) open(passengerID uuid.UUID, field string, sealed []byte) (string, error) {
 	ns := x.aead.NonceSize()
 	if len(sealed) < 1+ns+x.aead.Overhead() || sealed[0] != boxVersion {
 		return "", ErrOpen
 	}
-	pt, err := x.aead.Open(nil, sealed[1:1+ns], sealed[1+ns:], boxAAD(passengerID))
+	pt, err := x.aead.Open(nil, sealed[1:1+ns], sealed[1+ns:], boxAAD(passengerID, field))
 	if err != nil {
 		return "", ErrOpen
 	}
@@ -222,7 +240,20 @@ func (x *Box) Open(passengerID uuid.UUID, sealed []byte) (string, error) {
 func BusFromConfig(cfg config.Config, rdb *redis.Client) (bus.Provider, error) {
 	switch cfg.BusProvider {
 	case "", "mock":
-		return bus.NewMock(rdb, "mockbus:"), nil
+		m := bus.NewMock(rdb, "mockbus:")
+		m.Shared = cfg.DevFaultInjection
+		return m, nil
 	}
 	return nil, fmt.Errorf("BUS_PROVIDER %q is not built yet (Phase 3A.2)", cfg.BusProvider)
+}
+
+// FlightFromConfig builds the configured flight supplier: only "mock" exists.
+func FlightFromConfig(cfg config.Config, rdb *redis.Client) (flight.Provider, error) {
+	switch cfg.FlightProvider {
+	case "", "mock":
+		m := flight.NewMock(rdb, "mockair:")
+		m.Shared = cfg.DevFaultInjection
+		return m, nil
+	}
+	return nil, fmt.Errorf("FLIGHT_PROVIDER %q is not built yet", cfg.FlightProvider)
 }

@@ -3,19 +3,39 @@ import { formatPaise, formatShowDate, formatShowTime } from "@bookmyseat/types";
 import { serverApi } from "@bookmyseat/web-core/server";
 import { TopUpForm } from "@/components/TravelAdmin";
 import { authConfig } from "@/lib/auth-config";
-import { BusOff } from "../off";
+import { TravelOff } from "../off";
 
 export const metadata = { title: "Supplier wallet" };
 
 const KIND: Record<string, string> = { topup: "Top-up", ticket: "Ticket", refund: "Refund", adjustment: "Adjustment" };
 
-export default async function WalletPage() {
+type Props = { searchParams: Promise<{ vertical?: string }> };
+
+export default async function WalletPage({ searchParams }: Props) {
+  const vertical = (await searchParams).vertical === "flight" ? "flight" : "bus";
   const api = await serverApi(authConfig);
-  const { data, response } = await api.GET("/api/v1/admin/travel/wallet");
-  if (response.status === 404) return <BusOff />;
-  if (!data) return <p className="text-sm text-danger">Couldn&apos;t load the wallet.</p>;
+  const { data, response } = await api.GET("/api/v1/admin/travel/wallet", { params: { query: { vertical } } });
+  const tab = (v: string, label: string) => (
+    <Link
+      href={`/dashboard/travel/wallet?vertical=${v}`}
+      aria-current={vertical === v ? "page" : undefined}
+      className={`rounded-full border px-3 py-1 text-xs ${vertical === v ? "border-ink bg-ink text-surface" : "border-line bg-surface hover:border-ink"}`}
+    >
+      {label}
+    </Link>
+  );
+  const tabs = <div className="flex gap-2">{tab("bus", "Bus supplier")}{tab("flight", "Flight supplier")}</div>;
+  if (!data) {
+    return (
+      <div className="space-y-4">
+        {tabs}
+        {response.status === 404 ? <TravelOff /> : <p className="text-sm text-danger">Couldn&apos;t load the wallet.</p>}
+      </div>
+    );
+  }
   return (
     <div className="space-y-4">
+      {tabs}
       <h1 className="text-xl font-semibold">Supplier wallet · {data.supplier}</h1>
       <div className={`rounded-card border p-4 shadow-card ${data.low ? "border-danger bg-danger/5" : "border-line bg-surface"}`}>
         <p className="text-xs text-muted">Balance at the supplier</p>
@@ -24,11 +44,11 @@ export default async function WalletPage() {
         <p className="mt-1 text-sm text-muted">Minimum kept: {formatPaise(data.min_balance_paise)} (WALLET_MIN_BALANCE_PAISE)</p>
         {data.low && (
           <p className="mt-2 text-sm text-danger">
-            Low balance: new bus bookings are refused before payment until the wallet is topped up.
+            Low balance: new {vertical} bookings are refused before payment until the wallet is topped up.
           </p>
         )}
       </div>
-      <TopUpForm />
+      <TopUpForm vertical={vertical} />
       <div className="overflow-x-auto rounded-card border border-line bg-surface shadow-card">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-line text-xs text-muted">

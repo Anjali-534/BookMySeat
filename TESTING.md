@@ -2,7 +2,7 @@
 
 Phase 0 (auth, cities, partners), Phase 1 (movie booking, payments, cancellation, refunds, partner and admin tools) and
 Phase 2.0 + 2A + 2B (partner KYC and payout hold, events, restaurants and search), Phase 3.0 (production guards, real
-SMS/email providers) and Phase 3A (bus, against the mock supplier).
+SMS/email providers) Phase 3A (bus) and Phase 3B (flights), both against mock suppliers.
 
 Setup: README steps 1–3 done, and the API console is visible (OTPs appear there as `DEV OTP … otp=123456`).
 The admin and demo partner numbers are `SEED_ADMIN_PHONE` and `SEED_PARTNER_PHONE`.
@@ -164,7 +164,7 @@ Noida) and keep the worker running (it builds the slots; the seed also builds th
 
 **Website (http://localhost:3000)**
 
-- [ ] `/noida` shows **Movies | Events | Restaurants | Bus**, with **Flights** greyed out as "Coming soon", and a **Search** link. (With `FEATURE_BUS=false` in `services/api/.env`, Bus is greyed out too.)
+- [ ] `/noida` shows **Movies | Events | Restaurants | Bus | Flights**, and a **Search** link. (With `FEATURE_BUS=false` in `services/api/.env`, Bus is greyed out too.)
 - [ ] **Restaurants** lists both demo restaurants on placeholder photos with cuisines, cost for two, "Free reservation" or "Deposit ₹300/guest", and the next offer.
 - [ ] Filters: a cuisine chip, **Pure veg**, **Under ₹… for two** and **Available tonight** (with a guest count) narrow the list; no match shows the empty message.
 - [ ] Banyan Courtyard Kitchen: opening hours (today in bold), date chips for 7 days, guests, slot chips (an orange dot = offer; picking it shows the offer). Pick a time → **Reserve**: you land on the booking page, status Confirmed, "Table for 2", a QR and the BKS code, "Free reservation" instead of a payment block.
@@ -176,7 +176,7 @@ Noida) and keep the worker running (it builds the slots; the seed also builds th
 
 **Phone (Expo Go)**
 
-- [ ] Home chips: Movies, Events, Restaurants, **Bus** (opens the bus search), then "Flights · Coming soon" (not tappable).
+- [ ] Home chips: Movies, Events, Restaurants, **Bus** and **Flights** (each opens its search).
 - [ ] Restaurants: filter chips and the list → restaurant screen → date chips, guests −/+, slot chips, special request → Reserve (free goes straight to the booking with a QR; deposit goes to Review & pay).
 - [ ] **Search** tab: results grouped Movies / Events / Restaurants; recent searches persist after closing the app; **Clear** works.
 - [ ] My Bookings shows the reservation tagged **Table**; its screen says "Your table", "Table for N" and "Show this QR at the restaurant". With the worker running and a reservation more than 2 h ahead, the reminder push arrives 2 h before (dev build only).
@@ -246,7 +246,7 @@ Delhi, Jaipur and Ahmedabad. `PAYMENT_PROVIDER=fake` + `DEV_WEBHOOK_SIM=true` fo
 - [ ] Trip screen: decks, women-only seats, points, then Travellers (name, age, gender chips, optional ID chips + number), Review (fee + GST, note, policy), **Hold seats & pay** → Review & pay → **Pay (test)** → "Your bus ticket" shows **Issuing ticket**, then the PNR.
 - [ ] My Bookings shows it tagged **Bus**; **Cancel ticket** asks first and shows the refund.
 
-**Admin panel (http://localhost:3002) → Travel (bus)**
+**Admin panel (http://localhost:3002) → Travel**
 
 - [ ] **Orders:** counts per status; filter by status; find by booking code.
 - [ ] An order: supplier (trip id, block key, ticket number, PNR, attempts, checks), money (fare, fare GST with `liable: undetermined`, fee, supplier wallet debit), travellers with masked IDs only, and the supplier calls.
@@ -254,7 +254,49 @@ Delhi, Jaipur and Ahmedabad. `PAYMENT_PROVIDER=fake` + `DEV_WEBHOOK_SIM=true` fo
 - [ ] **Fees:** change bus to ₹59 per traveller: the website's review screen shows "Convenience fee (₹59 per traveller)" for new bookings; an existing booking keeps its fee. Put it back to ₹49 per booking.
 - [ ] **Reconciliation → Run now** adds a run (checked / changed / errors) and lists recent supplier calls.
 - [ ] Set `BUS_GST_LIABILITY=company=operator,non_company=platform,unknown=platform` and restart: new tickets show "of which GST 5%" in the payment block; without it customers never see the fare GST.
-- [ ] Needs attention, refusals, crash recovery, operator cancellations, the low-wallet refusal and the 90-day purge come from supplier faults; they are covered by the automated tests below (`bus_test.go`).
+- [ ] Crash recovery and the 90-day purge are covered by the automated tests below (`bus_test.go`).
+
+**Supplier faults and ops alerts**
+
+Set `DEV_FAULT_INJECTION=true` (dev on a local machine only; the API refuses to start with it anywhere else) and restart the API
+**and** the worker. Then `POST /api/v1/dev/bus/faults` with a signed-in user's bearer token. Each call replaces the faults; `{}` clears them.
+
+- [ ] `{"fare_bump_paise":1500}`: **Hold seats & pay** shows the new total and asks you to accept it.
+- [ ] `{"confirm":"reject"}`: after paying, the booking is cancelled and everything is refunded, fee included.
+- [ ] `{"confirm":"unknown_after"}`: "Issuing ticket", then the PNR after the first status check (30 s).
+- [ ] `{"confirm":"unknown_after","status_error":true}`: after 6 checks (about 40 minutes) the order needs attention. Admin → **Alerts** lists it, the menu shows a red count and the worker console prints the SMS, email and push. A reminder goes out after 30 more minutes. **Resolve** (confirm or refund) closes the alert.
+- [ ] Refund that order, clear the faults, then **Reconciliation → Run now**: a "Reconciliation mismatch" alert says the supplier still has a live ticket. It closes only with **Mark resolved** and a note.
+- [ ] `{"operator_cancel_booking_id":"<id>"}` (your own booking), then **Run now**: full refund; the ticket's PNR says "not valid for travel"; the alert is under **Show closed too**.
+- [ ] `{"balance_paise":100000}`: a new booking is refused before payment and a low-wallet alert opens. **Record a top-up** closes it.
+
+## Phase 3B: flights (mock supplier)
+
+Setup: `FEATURE_FLIGHTS` empty (on in dev), API and **worker** running, `PAYMENT_PROVIDER=fake` + `DEV_WEBHOOK_SIM=true`. Airlines and
+flights are invented; airports are real.
+
+**Website (http://localhost:3000)**
+
+- [ ] Home has **Book a flight**; `/flights` shows the search form and popular routes. Typing "bang", "blr" or "bombay" in From finds the airport; arrow keys and Enter pick it; ⇄ swaps.
+- [ ] 10 seats → "You can book up to 9 seats at a time". 1 adult + 2 infants → "Each infant needs an adult". Same airport twice → "Pick two different airports".
+- [ ] Delhi → Mumbai next week, 2 adults + 1 child + 1 infant: flights with times, duration, stops, terminals and three fares each, prices for all travellers. **Non-stop**, **Refundable**, airline and departure filters narrow the list; each sort works.
+- [ ] **Choose** → Travellers: names are "exactly as on the photo ID"; only the child and the infant need a date of birth. A wrong age, digits in a name or two identical names are refused with a clear message.
+- [ ] Review: fare breakdown adds up to the air fare; **Convenience fee (₹199 per traveller)** + 18% GST; the note; the airline's rules, ending with "Airport fees and other statutory charges are always refunded…". A fare the airline can't hold says so, with 10 minutes to pay a difference.
+- [ ] Signed out, **Continue to pay** goes to login and back.
+- [ ] Pay (test) → **Issuing ticket** → **Confirmed** with the airline PNR and a ticket number per traveller. No date of birth anywhere on the page.
+- [ ] **Cancel ticket** shows the refund line by line; airport fees come back in full even on a Lite (non-refundable) fare; the convenience fee is kept. Afterwards the ticket shows the refund and the date it must arrive by.
+- [ ] `FEATURE_FLIGHTS=false`: `/flights` is a 404 and the tab says "Coming soon".
+
+**Phone (Expo Go):** Home → **Flights**: airport search, date chips or a typed date, traveller counters, cabin, results, then Travellers → Review → pay → "Your flight ticket". A fare rise shows the same pay / decline card as the website.
+
+**Admin → Travel:** the Buses / Flights filter; a flight order (offer, hold, PNR, fare breakdown, schedule changes, refund breakdown, travellers without dates of birth, supplier calls); **Supplier wallet → Flight supplier** has its own balance, ledger and top-ups.
+
+**Faults:** `POST /api/v1/dev/flights/faults` with `DEV_FAULT_INJECTION=true`; each call replaces the faults, `{}` clears them. Choose a fare that says it can't be held for the two fare cases.
+
+- [ ] Before paying, `{"fare_bump_paise":50000}`: after payment the booking page says **The airline raised this fare** with a countdown. **Pay … more** → ticketed at the new fare. Repeat with **Decline and refund me** → everything refunded, fee included. Repeat and wait 10 minutes → the same.
+- [ ] `{"fare_bump_paise":-50000}`: ticketed at the lower fare and the difference is refunded.
+- [ ] `{"ticket":"reject"}`: full refund. `{"ticket":"unknown_after"}`: "Issuing ticket", then the PNR after the status check.
+- [ ] `{"booking_id":"<id>","shift_minutes":30}`, then admin → **Reconciliation → Run now**: the ticket shows old and new times and an SMS/push is sent, but the normal refund rules stay. `shift_minutes: 180`: the full refund is offered as well. `30` with `"airline_free_cancel":true`: the full refund is offered too.
+- [ ] `{"booking_id":"<id>","airline_cancel":true}`, then **Run now**: full refund. `"no_show":true` (after departure): only airport fees and statutory charges are refunded.
 
 ## End to end on real devices: Razorpay test keys, cloudflared, EAS dev build, webcam gate, push
 
@@ -364,13 +406,19 @@ Android phone on the **same Wi-Fi** as the laptop, and the laptop's webcam. All 
 
 Phase 3.0:
 
-- `internal/config`: `TestDevFallbacksOnlyOnLocalMachine` (the fallback table now includes the SMS and email dev loggers, the derived travel key and the mock bus supplier), `TestDevLoggersOnlyInDevOrTest`, `TestMessagingProviderSettings` (MSG91 / Resend settings required), `TestTravelPIIKeyRules` (32 bytes, required outside dev), `TestSeedAllowed` (APP_ENV=dev and a local database only), `TestBusSettings`.
+- `internal/config`: `TestDevFallbacksOnlyOnLocalMachine` (the fallback table now includes the SMS and email dev loggers, the derived travel key, the mock bus and flight suppliers and fault injection), `TestFaultInjectionOnlyInDev`, `TestDevLoggersOnlyInDevOrTest`, `TestMessagingProviderSettings` (MSG91 / Resend settings required), `TestTravelPIIKeyRules` (32 bytes, required outside dev), `TestSeedAllowed` (APP_ENV=dev and a local database only), `TestBusSettings`.
 - `internal/messaging` (against local stub servers, no real account): MSG91 OTP API request, the kind's Flow template and variables, error classification (permanent vs retryable), Resend request with the idempotency key, `FromConfig`.
 
 Phase 3A:
 
 - `internal/travel`: fee per booking / per traveller with 18% GST, fare GST and liability by operator entity, passenger name and ID validation, the ID box bound to the passenger row (a sealed number can't be moved to another passenger), policy charges by hours before departure.
 - `internal/travel/bus`: `TestContractMock` runs the supplier contract suite (`bustest.Run`: search, layout, block, fare re-quote, sold-out, confirm, idempotent status, unknown outcomes, cancel quote and cancel, operator cancellation, balance) against the mock. `TestContractSandbox` runs the same suite against a real supplier sandbox when `BUS_CONTRACT_PROVIDER` is set (skipped until Phase 3A.2).
+- `internal/server/alerts_test.go`: ops alerts (each admin on the channels they have, one message per issue, one reminder after 30 minutes, short DLT variables, closing by themselves or by an admin with a note), the low wallet, reconciliation mismatches, a confirmed ticket the supplier lost, late supplier answers, and the fault switch (404 when off).
 - `internal/server/bus_test.go`: feature flag off (404s, `/features`); search and trip; book → pay → `processing` → ticketed with the PNR (no gate QR), the wallet debit, the confirmation message with the PNR, masked IDs in customer and admin responses; fare changes (stale fare and a supplier re-quote, which the customer can then accept), seat contention between two customers, validation (names, IDs, women-only seats, points, max seats); hold expiry releases the order and a late payment is refunded; a refused ticket refunds everything including the fee; an unknown outcome is checked (never re-confirmed) and ends in needs attention, then admin resolve; a worker crash after the supplier call never tickets twice; reconciliation (operator cancellation refunded in full, stuck orders settled); customer cancellation (refund = fare − charge, fee kept, inside the last tier refused with `not_cancellable`); low wallet takes no payment; fee settings and the GST liability switch; passenger data purged 90 days after arrival.
+
+Phase 3B:
+
+- `internal/travel/flight`: `TestContractMock` runs the supplier contract suite (`flighttest.Run`); refund rules (charge cap, statutory charges, GST split), working days.
+- `internal/server/flights_test.go`: feature flag; search and party rules; book → pay → ticketed with the wallet debit; passenger rules (names, titles, ages, sealed dates of birth); hold refusals; the fare falling and rising before ticketing (paid, declined, lapsed, risen twice); refused and unknown ticketing; cancellation with the refund breakdown; schedule changes (told about every one, full refund from 2 hours or the airline's policy); airline cancellation and no-show; refund deadline alerts; the 90-day purge.
 
 Set `$env:TEST_LOG = "1"` to see the API's log lines while a test runs.

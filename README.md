@@ -1,7 +1,7 @@
 # BookMySeat
 
 Booking platform monorepo: movies, events and restaurant tables, plus search (Phase 2); intercity buses through a
-supplier API (Phase 3A, behind `FEATURE_BUS`); flights later (Phase 3B).
+supplier API (Phase 3A, behind `FEATURE_BUS`) and domestic flights (Phase 3B, behind `FEATURE_FLIGHTS`).
 Brand name is a working name, changed in one place: [`packages/brand/brand.json`](packages/brand/brand.json).
 
 | Path | What | Port (dev) |
@@ -429,8 +429,8 @@ After a show ends the worker writes one settlement per show (partner panel → S
   revision, so a pending edit isn't searchable until an admin approves it (approval updates the row, which re-indexes it).
 - Web: `/search?city=noida` (linked from every city page); app: the **Search** tab. Recent searches are kept on the
   device only (localStorage on the web, SecureStore in the app; max 8, with *Clear*).
-- Home shows **Movies | Events | Restaurants**, plus **Bus** when `FEATURE_BUS` is on (`GET /api/v1/features`);
-  **Flights** stays "Coming soon" until Phase 3B.
+- Home shows **Movies | Events | Restaurants**, plus **Bus** and **Flights** when `FEATURE_BUS` / `FEATURE_FLIGHTS` are on
+  (`GET /api/v1/features`); a vertical that is off shows "Coming soon".
 
 ### Bus (Phase 3A), behind `FEATURE_BUS`
 
@@ -442,7 +442,8 @@ contract suite (`internal/travel/bus/bustest`) runs against any provider and is 
 (`BUS_CONTRACT_PROVIDER`).
 
 - **Flag:** `FEATURE_BUS` empty means on in dev/test and off elsewhere; `true`/`false` forces it. When off, every
-  `/bus/*` and `/admin/travel/*` call returns 404 `feature_disabled` and the Bus tab shows "Coming soon".
+  `/bus/*` call returns 404 `feature_disabled` and the Bus tab shows "Coming soon". `/admin/travel/*` works while the bus or
+  flights are on.
 - **Customers:** web `/bus` (also linked from the city tabs and the home page), app Home → **Bus**. Search (today to
   60 days ahead) → results with AC / sleeper / departure-time filters and sorting → seat map (decks, women-only seats),
   boarding and dropping point → travellers (names **exactly as on the ID**; ID number optional unless the supplier needs
@@ -469,15 +470,49 @@ contract suite (`internal/travel/bus/bustest`) runs against any provider and is 
   entity type (company / non-company / unknown, from supplier data), the GST inside the fare (`BUS_GST_RATE_BPS`, 5%)
   and who is liable, from `BUS_GST_LIABILITY` (e.g. `company=operator,non_company=platform,unknown=platform`). Until
   that switch is set, liability is `undetermined` and nothing is shown to customers; admins always see it.
-- **Reconciliation:** the worker compares open orders with the supplier every hour (`bus_reconcile`): operator
+- **Reconciliation:** the worker compares open orders with the supplier every hour (`travel_reconcile`, buses and flights): operator
   cancellations are refunded in full (`operator_cancelled`), stuck orders settled, mismatches flagged. Admin →
   Travel → Reconciliation shows the runs and the recent supplier calls, and can run it now.
-- **Admin → Travel (bus):** orders with status counts and the needs-attention queue; an order's supplier calls, money and
+- **Admin → Travel:** orders (buses and flights) with status counts and the needs-attention queue; an order's supplier calls, money and
   travellers; **Recheck with supplier** and **Resolve** (confirm with the supplier's ticket number, or refund in full;
   a note is required and audited); the supplier wallet (balance, minimum, ledger, record a top-up); fees.
 - **Traveller data:** ID numbers are sealed with AES-256-GCM (`TRAVEL_PII_KEY`, bound to the passenger row); every API
   response, admin included, shows only `••••` + the last 4 characters. Supplier call logs never contain passenger data.
   Names, ages and ID numbers are purged 90 days after arrival (`purge_travel_pii`, daily).
+
+### Flights (Phase 3B), behind `FEATURE_FLIGHTS`
+
+One-way domestic flights through the `flight.Provider` interface in `internal/travel/flight`. Only the **mock** supplier is
+built (`FLIGHT_PROVIDER=mock`, dev/test only): invented airlines on real airport pairs, non-stop and one-stop, three
+fares each (Lite, Saver, Flex) and switchable faults. The contract suite (`internal/travel/flight/flighttest`) runs against
+any provider. Bookings, payments, refunds, reconciliation, ops alerts and the needs-attention queue are the same code as
+the bus.
+
+- **Customers:** web `/flights`, app Home → **Flights**. Airports by city, name or code → date (today to 330 days ahead),
+  adults / children (2-11) / infants (under 2, one per adult), up to 9 seats, cabin → results with filters → travellers
+  (names **exactly as on the ID**; date of birth for children and infants only) → review with the airline's fare
+  breakdown (base, fuel surcharge, airport fees, other taxes, GST), the visible convenience fee + GST and the rules → pay.
+- **Two kinds of fare:** *holdable* fares are held at the airline while the customer pays. The others are booked right after
+  payment, so the fare can still move. **Lower:** the customer pays the lower fare and the difference is refunded
+  (`fare_drop`). **Higher:** the order becomes `fare_changed`; the customer has 10 minutes to pay the difference or
+  decline, and otherwise everything is refunded, fee included. We ask once: if the fare rises again after that, the
+  booking is refunded in full.
+- **Cancellation:** the airline's charge can only come out of base fare + fuel surcharge (capped, whatever the supplier
+  says) and can never be more than the customer was shown. Airport fees and other statutory charges always go back, also for
+  non-refundable fares. The convenience fee is kept. The customer sees the refund line by line before confirming. When the
+  airline doesn't say how much GST comes back, it is split in proportion to the fare refunded (**TODO(CA)**).
+- **Schedule changes:** the customer is told about **every** change. When a flight moves by 2 hours or more, or by less
+  if the airline's own policy allows it, they can cancel for a full refund, convenience fee included. The 2 hours are our
+  own threshold.
+- **Airline cancellation:** full refund, fee included. **No-show** (reported by the supplier): airport fees and other
+  statutory charges are refunded automatically.
+- **Refund deadline:** each flight refund must reach the customer within 14 working days; the date is shown on the ticket.
+  Admins get a `refund_overdue` alert when a refund has failed or is still open on working day 10. Working days are
+  Monday to Friday and **public holidays are not excluded**, so our deadline is never later than the real one.
+- **Changes after booking** are picked up by the hourly `travel_reconcile` run, until 3 days after departure.
+- **Traveller data:** dates of birth are sealed with `TRAVEL_PII_KEY` and never returned by any API, admin included. Names and
+  dates of birth are purged 90 days after arrival.
+- **Not built:** return and multi-city trips, seat and meal selection, name corrections, rescheduling, partial cancellation.
 
 ### Razorpay Route (delayed partner payouts), behind `RAZORPAY_ROUTE_ENABLED`
 
@@ -504,7 +539,7 @@ The linked account's own settlement schedule can still delay the money after rel
 
 | Variable | Required | Notes |
 |---|---|---|
-| `APP_ENV` | yes | `dev`, `staging` or `prod`. **Startup guard** (API and worker): dev/test fallbacks (`SMS_PROVIDER=log`, `EMAIL_PROVIDER=log`, fake payments, the dev webhook simulator, `BUS_PROVIDER=mock`, keys derived from `JWT_SECRET`) are refused outside dev/test, and allowed only when the database host is `localhost`, `127.0.0.1` or `::1` and neither `RAILWAY_ENVIRONMENT` nor `RAILWAY_PROJECT_ID` is set; otherwise the API refuses to start and lists them |
+| `APP_ENV` | yes | `dev`, `staging` or `prod`. **Startup guard** (API and worker): dev/test fallbacks (`SMS_PROVIDER=log`, `EMAIL_PROVIDER=log`, fake payments, the dev webhook simulator, `BUS_PROVIDER=mock`, `FLIGHT_PROVIDER=mock`, keys derived from `JWT_SECRET`) are refused outside dev/test, and allowed only when the database host is `localhost`, `127.0.0.1` or `::1` and neither `RAILWAY_ENVIRONMENT` nor `RAILWAY_PROJECT_ID` is set; otherwise the API refuses to start and lists them |
 | `PORT` | | default 8090 locally; Railway injects its own |
 | `DATABASE_URL` | yes | Railway: use the Postgres plugin's variable reference |
 | `REDIS_URL` | yes | Railway: use the Redis plugin's variable reference |
@@ -525,15 +560,17 @@ The linked account's own settlement schedule can still delay the money after rel
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | with `razorpay` | test keys outside prod |
 | `RAZORPAY_ROUTE_ENABLED` | | `false`. See "Razorpay Route" above |
 | `DEV_WEBHOOK_SIM` | | dev only: enables `POST /api/v1/dev/razorpay/simulate` |
+| `DEV_FAULT_INJECTION` | | `false`. Dev on a local machine only: enables `POST /api/v1/dev/bus/faults` and `/dev/flights/faults` (mock supplier faults) |
 | `HOLD_TTL`, `CANCEL_CUTOFF`, `MAX_SEATS_PER_BOOKING`, `SHOW_CLEANUP_GAP` | | 10m, 2h, 10, 15m |
 | `SSE_MAX_PER_IP`, `SSE_MAX_DURATION` | | 6 concurrent seat streams per IP (→ 429), 30m |
 | `TDS_BASE` | | `excl_gst` (default) or `incl_gst` |
 | `QR_SIGNING_KEY` | prod/staging | Ed25519 seed (32 bytes, base64) for ticket QRs; dev derives one from `JWT_SECRET` |
 | `KYC_ENC_KEY` | prod/staging | AES-256 key (32 bytes, base64) for PAN and account numbers. The API refuses to start without it outside dev/test. Changing it makes stored values unreadable |
-| `TRAVEL_PII_KEY` | prod/staging | AES-256 key (32 bytes, base64) for travellers' ID numbers. Same rules as `KYC_ENC_KEY`: required outside dev/test, must decode to exactly 32 bytes |
-| `FEATURE_BUS`, `FEATURE_FLIGHTS` | | empty = on in dev/test, off elsewhere; `true`/`false` to force. Flights stays off until Phase 3B |
+| `TRAVEL_PII_KEY` | prod/staging | AES-256 key (32 bytes, base64) for travellers' ID numbers and dates of birth. Same rules as `KYC_ENC_KEY`: required outside dev/test, must decode to exactly 32 bytes |
+| `FEATURE_BUS`, `FEATURE_FLIGHTS` | | empty = on in dev/test, off elsewhere; `true`/`false` to force |
 | `BUS_PROVIDER` | with the bus on | `mock` (dev/test only). `seatseller` / `tbo` are Phase 3A.2 |
-| `WALLET_MIN_BALANCE_PAISE` | | 500000 (₹5,000): no bus payment is taken unless the supplier wallet keeps this much after the ticket |
+| `FLIGHT_PROVIDER` | with flights on | `mock` (dev/test only). No real flight supplier is built yet |
+| `WALLET_MIN_BALANCE_PAISE` | | 500000 (₹5,000): no bus or flight payment is taken unless that supplier's wallet keeps this much after the ticket |
 | `BUS_GST_RATE_BPS`, `BUS_GST_LIABILITY` | | 500 (5%) and empty (undetermined, not shown to customers). TODO(CA), see "Bus" above |
 | `PUSH_PROVIDER`, `EXPO_ACCESS_TOKEN` | | `expo` (default) or `log`; token only if Expo "enhanced push security" is on |
 | `SEED_ADMIN_PHONE`, `SEED_PARTNER_PHONE` | seed only | your own test numbers. The seed refuses to run unless `APP_ENV=dev` and the database is local (same host check as the startup guard) |
@@ -598,6 +635,8 @@ launch. "Guarded" means the API or worker refuses to start with it outside dev.
 **Payments and payouts**
 
 - `PAYMENT_PROVIDER=fake` (default) and the dev webhook simulator `DEV_WEBHOOK_SIM`: guarded (dev/test only).
+- Supplier fault injection `DEV_FAULT_INJECTION` (default off): refused unless `APP_ENV=dev`, the database is on localhost
+  and no Railway variables are set.
 - Razorpay keys: guarded against test keys in prod and live keys outside prod. Before launch: live keys, the live webhook
   URL and secret, and **automatic payment capture** in the Razorpay Dashboard.
 - **Razorpay Route** (delayed partner payouts) is off (`RAZORPAY_ROUTE_ENABLED=false`): Route must be activated on the live
@@ -634,15 +673,28 @@ launch. "Guarded" means the API or worker refuses to start with it outside dev.
 - The brand name is a working name (`packages/brand/brand.json`).
 - Customer-facing legal pages (terms, privacy policy, cancellation and refund policy) don't exist yet.
 
-**Travel (bus)**
+**Travel (bus and flights)**
 
 - Only the mock supplier exists (`BUS_PROVIDER=mock`, guarded). A real aggregator (SeatSeller or TBO) needs a commercial
   agreement, sandbox credentials, the contract suite passing against the sandbox, then live credentials and a funded,
   monitored wallet (`WALLET_MIN_BALANCE_PAISE`).
-- `FEATURE_BUS` is off by default outside dev/test; turn it on only once the above is done.
+- The same goes for flights (`FLIGHT_PROVIDER=mock`): a real flight API, its own funded wallet, and the contract suite in
+  `internal/travel/flight/flighttest` passing against its sandbox.
+- `FEATURE_BUS` and `FEATURE_FLIGHTS` are off by default outside dev/test; turn each on only once the above is done.
 - Someone must watch the admin **needs attention** queue (paid orders whose ticket status is unknown) and the hourly
-  reconciliation; there is no alerting yet.
-- The customer-facing bus terms (operator's policy, fee non-refundable on cancellation) need legal review.
+  reconciliation. Admins are alerted by push, SMS and email (see "Ops alerts" below).
+- **Ops alerts** go to every user with the admin role: a booking that needs attention, a low supplier wallet, a
+  reconciliation mismatch, a flight refund that failed or is close to its deadline. One message when an alert opens and one reminder if it is still open after 30 minutes. SMS needs
+  the `ops_alert` DLT template: `BookMySeat ops alert ({#var#}): {#var#}, ref {#var#}. Open Alerts in the admin panel to
+  review it.` On MSG91 the variables are, in order, `##alert_state##`, `##alert_issue##` and `##alert_ref##`.
+- **Flight SMS** needs two more DLT templates. `flight_fare_changed`: `BookMySeat: the airline raised your fare by {#var#} for
+  booking {#var#}. Pay the difference by {#var#} on your booking page, or you will be refunded in full.` Variables, in order:
+  `##fare_extra##`, `##fare_code##`, `##fare_by##`. `flight_schedule_changed`: `BookMySeat: the airline changed the times of
+  your flight, booking {#var#}. It now departs {#var#}. Open your booking for details and options.` Variables:
+  `##flight_code##`, `##flight_departs##`.
+- **CA / legal, flights:** how GST is refunded when the airline doesn't say, and whether the refund rules above meet the current
+  DGCA requirements.
+- The customer-facing bus and flight terms (operator's policy, fee non-refundable on cancellation) need legal review.
 
 **Product decisions still open**
 

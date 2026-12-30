@@ -45,7 +45,7 @@ export function BusTicket({ booking: b, bus }: { booking: Booking; bus: BusBooki
           <View style={styles.pnr}>
             {bus.pnr && (
               <>
-                <Text style={[type.caption, { fontSize: 11, letterSpacing: 1.2 }]}>OPERATOR PNR: SHOW THIS WHEN YOU BOARD</Text>
+                <Text style={[type.caption, { fontSize: 11, letterSpacing: 1.2 }]}>{b.status === "cancelled" ? "OPERATOR PNR (NOT VALID FOR TRAVEL)" : "OPERATOR PNR: SHOW THIS WHEN YOU BOARD"}</Text>
                 <Text selectable style={styles.pnrText}>{bus.pnr}</Text>
               </>
             )}

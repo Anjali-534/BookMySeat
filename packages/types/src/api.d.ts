@@ -1226,6 +1226,115 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dev/bus/faults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** DEV ONLY (DEV_FAULT_INJECTION=true, BUS_PROVIDER=mock): make the mock bus supplier misbehave for the API and the worker */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: int64 */
+                        fare_bump_paise?: number;
+                        /** @enum {string} */
+                        confirm?: "" | "reject" | "unknown_before" | "unknown_after";
+                        status_error?: boolean;
+                        balance_error?: boolean;
+                        /** Format: int64 */
+                        balance_paise?: number;
+                        /** Format: uuid */
+                        operator_cancel_booking_id?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The faults now set (an empty body clears them) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dev/flights/faults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** DEV ONLY (DEV_FAULT_INJECTION=true, FLIGHT_PROVIDER=mock): make the mock airline misbehave, move, cancel or report a no-show */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: int64 */
+                        fare_bump_paise?: number;
+                        /** @enum {string} */
+                        hold?: "" | "sold_out" | "reject" | "unknown";
+                        /** @enum {string} */
+                        ticket?: "" | "reject" | "sold_out" | "unknown_before" | "unknown_after";
+                        status_error?: boolean;
+                        balance_error?: boolean;
+                        /** Format: int64 */
+                        cancel_charge?: number;
+                        cancel_gst_silent?: boolean;
+                        /** Format: int64 */
+                        balance_paise?: number;
+                        /** Format: uuid */
+                        booking_id?: string;
+                        shift_minutes?: number;
+                        airline_free_cancel?: boolean;
+                        airline_cancel?: boolean;
+                        no_show?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The faults now set (an empty body clears them) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/dev/razorpay/simulate": {
         parameters: {
             query?: never;
@@ -5755,6 +5864,365 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/flights/airports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Airport autocomplete by code, city (old names too), name or state; the popular ones without a query */
+        get: {
+            parameters: {
+                query?: {
+                    q?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            airports: components["schemas"]["Airport"][];
+                        };
+                    };
+                };
+                404: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/flights/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One-way domestic flights on a day (today to 330 days ahead), priced for the whole party */
+        get: {
+            parameters: {
+                query: {
+                    from: string;
+                    to: string;
+                    date: string;
+                    adults?: number;
+                    children?: number;
+                    infants?: number;
+                    cabin?: components["schemas"]["FlightCabin"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FlightSearchResponse"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/flights/offers/{offerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The offer re-priced now, with the convenience fee (404 offer_not_found, 409 fare_unavailable) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    offerId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FlightOfferResponse"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/flights/holds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hold the fare at the airline (when it allows it), create the pending booking and the payment order
+         * @description 409 fare_changed (details.old_fare_paise, details.new_fare_paise), 409 fare_unavailable, 409 flight_rejected, 409 flight_closed, 404 offer_not_found, 422 invalid_name / duplicate_passenger / invalid_title / dob_required / dob_mismatch / passenger_type / passenger_count, 503 flight_unavailable (supplier down or wallet low: no payment taken). After payment the booking is 'processing' until the ticket is issued; see FlightBooking.fare_change.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["FlightHoldInput"];
+                };
+            };
+            responses: {
+                /** @description Held */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            booking: components["schemas"]["Booking"];
+                            checkout: components["schemas"]["Checkout"];
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bookings/{bookingId}/fare-change/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Flights: refuse the higher fare; the booking is cancelled and everything paid is refunded (409 no_fare_change) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    bookingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            booking: components["schemas"]["Booking"];
+                        };
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ops alerts, open ones first (all=true includes closed ones) */
+        get: {
+            parameters: {
+                query?: {
+                    all?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            alerts: components["schemas"]["OpsAlert"][];
+                            open: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/alerts/count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Number of open alerts (admin nav badge) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            open: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/alerts/{alertId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close a reconciliation mismatch or a refund alert (the other kinds close themselves) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    alertId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        note: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: date-time */
+                            resolved_at: string;
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/travel/orders": {
         parameters: {
             query?: never;
@@ -5768,6 +6236,7 @@ export interface paths {
                 query?: {
                     status?: components["schemas"]["TravelOrderStatus"];
                     code?: string;
+                    vertical?: "bus" | "flight";
                 };
                 header?: never;
                 path?: never;
@@ -5824,9 +6293,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": {
-                            order: components["schemas"]["AdminTravelOrder"];
-                        };
+                        "application/json": components["schemas"]["AdminTravelOrderResponse"];
                     };
                 };
                 404: components["responses"]["Error"];
@@ -5877,9 +6344,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": {
-                            order: components["schemas"]["AdminTravelOrder"];
-                        };
+                        "application/json": components["schemas"]["AdminTravelOrderResponse"];
                     };
                 };
                 409: components["responses"]["Error"];
@@ -5919,9 +6384,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": {
-                            order: components["schemas"]["AdminTravelOrder"];
-                        };
+                        "application/json": components["schemas"]["AdminTravelOrderResponse"];
                     };
                 };
                 409: components["responses"]["Error"];
@@ -5944,7 +6407,9 @@ export interface paths {
         /** Supplier wallet balance, minimum and ledger */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    vertical?: "bus" | "flight";
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -5990,6 +6455,11 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
+                        /**
+                         * @default bus
+                         * @enum {string}
+                         */
+                        vertical?: "bus" | "flight";
                         /** Format: int64 */
                         amount_paise: number;
                         note: string;
@@ -6331,7 +6801,7 @@ export interface components {
         /** @enum {string} */
         SeatStatus: "available" | "held" | "booked";
         /**
-         * @description processing: paid, the operator's ticket is being issued (bus)
+         * @description processing: paid, the operator's or airline's ticket is being issued (bus, flight)
          * @enum {string}
          */
         BookingStatus: "pending_payment" | "processing" | "confirmed" | "expired" | "cancelled" | "released";
@@ -6472,6 +6942,9 @@ export interface components {
             reason?: string;
             /** Format: date-time */
             deadline?: string;
+            breakdown?: components["schemas"]["FlightRefund"];
+            /** @description Flights: the schedule changed enough, so everything goes back, fee included */
+            free_cancel?: boolean;
         };
         Refund: {
             /** Format: uuid */
@@ -6479,7 +6952,7 @@ export interface components {
             /** Format: int64 */
             amount_paise: number;
             /** @enum {string} */
-            reason: "user_cancel" | "show_cancelled" | "late_payment" | "duplicate_payment" | "amount_mismatch" | "admin" | "ticket_failed" | "operator_cancelled";
+            reason: "user_cancel" | "show_cancelled" | "late_payment" | "duplicate_payment" | "amount_mismatch" | "admin" | "ticket_failed" | "operator_cancelled" | "fare_changed" | "schedule_change" | "fare_drop" | "no_show";
             /** @enum {string} */
             status: "pending" | "processing" | "processed" | "failed";
             /** Format: date-time */
@@ -6518,7 +6991,7 @@ export interface components {
             /** Format: date-time */
             cancelled_at: string | null;
             /** @enum {string|null} */
-            cancel_reason: "user" | "show_cancelled" | "late_payment" | "amount_mismatch" | "admin" | "ticket_failed" | "operator_cancelled" | null;
+            cancel_reason: "user" | "show_cancelled" | "late_payment" | "amount_mismatch" | "admin" | "ticket_failed" | "operator_cancelled" | "fare_changed" | "schedule_change" | null;
             /** Format: date-time */
             checked_in_at: string | null;
             /** Format: date-time */
@@ -6558,7 +7031,7 @@ export interface components {
                  */
                 seat_id: string | null;
                 /** @enum {string} */
-                kind: "seat" | "ga_ticket" | "reservation" | "bus_seat";
+                kind: "seat" | "ga_ticket" | "reservation" | "bus_seat" | "flight_pax";
                 /** @description Seat label, ticket type, or 'Table for N' */
                 label: string;
                 /** @description Layout category, or ga for GA tickets */
@@ -6583,7 +7056,7 @@ export interface components {
                 /** Format: uuid */
                 ticket_id: string;
                 /** @enum {string} */
-                kind: "seat" | "ga_ticket" | "reservation" | "bus_seat";
+                kind: "seat" | "ga_ticket" | "reservation" | "bus_seat" | "flight_pax";
                 seat_label: string;
                 /** @enum {string} */
                 status: "none" | "valid" | "used" | "void";
@@ -6598,6 +7071,8 @@ export interface components {
             reservation?: components["schemas"]["BookingReservation"] | null;
             /** @description Bus bookings only (the operator's ticket: PNR, passengers, points, fee, fare GST) */
             bus?: components["schemas"]["BusBooking"] | null;
+            /** @description Flight bookings only (the airline ticket: PNR, passengers, segments, fare breakdown, fee) */
+            flight?: components["schemas"]["FlightBooking"] | null;
         };
         /** @description My Bookings row (movies, events and restaurant tables mixed, newest first) */
         BookingSummary: {
@@ -6794,7 +7269,7 @@ export interface components {
         Features: {
             /** @description FEATURE_BUS: show the Bus tab */
             bus: boolean;
-            /** @description Always false until Phase 3B */
+            /** @description FEATURE_FLIGHTS: show the Flights tab */
             flights: boolean;
         };
         BusCity: {
@@ -6947,7 +7422,7 @@ export interface components {
             liable: "operator" | "platform" | "undetermined";
         };
         /** @enum {string} */
-        TravelOrderStatus: "held" | "expired" | "ticketing" | "confirmed" | "failed" | "needs_attention" | "cancelled" | "operator_cancelled";
+        TravelOrderStatus: "held" | "expired" | "ticketing" | "fare_changed" | "confirmed" | "failed" | "needs_attention" | "cancelled" | "operator_cancelled";
         BusBooking: {
             /** Format: uuid */
             order_id: string;
@@ -6993,9 +7468,33 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
+        OpsAlert: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "needs_attention" | "wallet_low" | "recon_mismatch" | "refund_overdue";
+            key: string;
+            title: string;
+            body: string;
+            /** Format: uuid */
+            order_id: string | null;
+            booking_code: string | null;
+            occurrences: number;
+            /** Format: date-time */
+            opened_at: string;
+            /** Format: date-time */
+            last_seen_at: string;
+            /** Format: date-time */
+            reminded_at: string | null;
+            /** Format: date-time */
+            resolved_at: string | null;
+            resolution_note: string | null;
+        };
         AdminTravelOrderRow: {
             /** Format: uuid */
             id: string;
+            /** @enum {string} */
+            vertical: "bus" | "flight";
             status: components["schemas"]["TravelOrderStatus"];
             supplier: string;
             operator_name: string;
@@ -7071,6 +7570,8 @@ export interface components {
             created_at: string;
         };
         AdminWallet: {
+            /** @enum {string} */
+            vertical: "bus" | "flight";
             supplier: string;
             /** Format: int64 */
             min_balance_paise: number;
@@ -7100,8 +7601,276 @@ export interface components {
             errors: number;
             notes: components["schemas"]["ReconNote"][];
         };
+        Airport: {
+            /** @description IATA code */
+            code: string;
+            city: string;
+            state: string;
+            name: string;
+            popular: boolean;
+        };
         /** @enum {string} */
-        Vertical: "movie" | "event" | "restaurant" | "bus";
+        FlightCabin: "economy" | "premium_economy" | "business";
+        /**
+         * @description By age on the travel date: adult 12+, child 2-11, infant under 2 (on an adult's lap)
+         * @enum {string}
+         */
+        FlightPaxType: "adult" | "child" | "infant";
+        FlightSegment: {
+            carrier_code: string;
+            carrier: string;
+            flight_no: string;
+            from: string;
+            from_city: string;
+            from_airport: string;
+            from_terminal: string;
+            to: string;
+            to_city: string;
+            to_airport: string;
+            to_terminal: string;
+            /** Format: date-time */
+            departs_at: string;
+            /** Format: date-time */
+            arrives_at: string;
+            aircraft: string;
+        };
+        /** @description One passenger's fare. A cancellation charge can only come out of base + fuel; airport fees and other statutory charges always go back. */
+        FlightFare: {
+            pax_type: components["schemas"]["FlightPaxType"];
+            /** Format: int64 */
+            base_paise: number;
+            /** Format: int64 */
+            fuel_paise: number;
+            /** Format: int64 */
+            airport_fees_paise: number;
+            /** Format: int64 */
+            other_taxes_paise: number;
+            /** Format: int64 */
+            gst_paise: number;
+        };
+        /** @description Cancelling at least hours_before hours before departure costs charge_paise per passenger (never more than base + fuel; all of it when not refundable). Below the smallest tier: not cancellable online. */
+        FlightRules: {
+            refundable: boolean;
+            tiers: {
+                hours_before: number;
+                /** Format: int64 */
+                charge_paise: number;
+            }[];
+        };
+        FlightBaggage: {
+            cabin_kg: number;
+            checkin_kg: number;
+        };
+        /** @description One fare on one itinerary, priced for the whole party (convenience fee not included) */
+        FlightOffer: {
+            id: string;
+            carrier_code: string;
+            carrier: string;
+            cabin: components["schemas"]["FlightCabin"];
+            fare_name: string;
+            segments: components["schemas"]["FlightSegment"][];
+            /** @description One per passenger: adults, then children, then infants */
+            fares: components["schemas"]["FlightFare"][];
+            /** Format: int64 */
+            total_paise: number;
+            gst_rate_bps: number;
+            seats_left: number;
+            /** @description The airline keeps the seats and the fare while the customer pays. Otherwise the fare can still change until the ticket is issued */
+            holdable: boolean;
+            rules: components["schemas"]["FlightRules"];
+            baggage: components["schemas"]["FlightBaggage"];
+        };
+        TravelFeeInfo: {
+            /** @enum {string} */
+            fee_mode: "per_booking" | "per_pax";
+            /** Format: int64 */
+            amount_paise: number;
+            gst_rate_bps: number;
+            note: string;
+        };
+        FlightSearchResponse: {
+            from: components["schemas"]["Airport"];
+            to: components["schemas"]["Airport"];
+            /** Format: date */
+            date: string;
+            cabin: components["schemas"]["FlightCabin"];
+            adults: number;
+            children: number;
+            infants: number;
+            offers: components["schemas"]["FlightOffer"][];
+            fee_setting: components["schemas"]["TravelFeeInfo"];
+        };
+        FlightOfferResponse: {
+            offer: components["schemas"]["FlightOffer"];
+            fee: components["schemas"]["TravelFee"];
+            fee_setting: components["schemas"]["TravelFeeInfo"];
+            /**
+             * Format: int64
+             * @description Fare + fee + GST on the fee
+             */
+            total_paise: number;
+            hold_minutes: number;
+            /** @description How long the customer has to pay a fare increase */
+            top_up_minutes: number;
+        };
+        FlightPassengerInput: {
+            type: components["schemas"]["FlightPaxType"];
+            /**
+             * @description Mr/Mrs/Ms for adults, Mstr/Miss for children and infants
+             * @enum {string}
+             */
+            title: "Mr" | "Mrs" | "Ms" | "Mstr" | "Miss";
+            /** @description Exactly as on the traveller's ID */
+            first_name: string;
+            last_name: string;
+            /**
+             * Format: date
+             * @description Children and infants only. Sealed at rest; never returned
+             */
+            dob?: string;
+        };
+        FlightHoldInput: {
+            offer_id: string;
+            /** @description In the offer's order: adults, children, infants */
+            passengers: components["schemas"]["FlightPassengerInput"][];
+            /** @description Defaults to the account's phone */
+            contact_phone?: string;
+            /** Format: email */
+            contact_email?: string;
+            /**
+             * Format: int64
+             * @description The fare the customer saw (offer.total_paise). Anything else is 409 fare_changed with details.new_fare_paise
+             */
+            expected_fare_paise: number;
+        };
+        FlightPassenger: {
+            type: components["schemas"]["FlightPaxType"];
+            title: string;
+            first_name: string;
+            last_name: string;
+            /** Format: int64 */
+            fare_paise: number;
+            ticket_number: string | null;
+        };
+        FlightLegTime: {
+            /** Format: date-time */
+            departs_at: string;
+            /** Format: date-time */
+            arrives_at: string;
+        };
+        /** @description How a cancellation refund is made up: fare - charge + statutory + GST */
+        FlightRefund: {
+            /**
+             * Format: int64
+             * @description Basic fare + fuel surcharge paid
+             */
+            fare_paise: number;
+            /**
+             * Format: int64
+             * @description The airline's charge, never above basic fare + fuel surcharge
+             */
+            charge_paise: number;
+            /**
+             * Format: int64
+             * @description Airport fees and other statutory charges: always in full
+             */
+            statutory_paise: number;
+            /** Format: int64 */
+            gst_refund_paise: number;
+            /** Format: int64 */
+            gst_not_refunded_paise: number;
+            /** Format: int64 */
+            refund_paise: number;
+        };
+        /** @description The fare rose after payment. Pay extra_paise with this checkout (then POST .../verify as usual), or decline; without an answer by expires_at everything is refunded */
+        FlightFareChange: {
+            /** Format: int64 */
+            old_fare_paise: number;
+            /** Format: int64 */
+            new_fare_paise: number;
+            /** Format: int64 */
+            extra_paise: number;
+            /** Format: date-time */
+            expires_at: string;
+            checkout: components["schemas"]["Checkout"];
+        };
+        FlightBooking: {
+            /** Format: uuid */
+            order_id: string;
+            status: components["schemas"]["TravelOrderStatus"];
+            status_note: string;
+            carrier: string;
+            carrier_code: string;
+            cabin: components["schemas"]["FlightCabin"];
+            fare_name: string;
+            /** @description At the airline's current times */
+            segments: components["schemas"]["FlightSegment"][];
+            /** @description As bought */
+            booked_segments: components["schemas"]["FlightSegment"][];
+            schedule_changes: {
+                /** Format: date-time */
+                changed_at: string;
+                old: components["schemas"]["FlightLegTime"][];
+                new: components["schemas"]["FlightLegTime"][];
+                free_cancel: boolean;
+            }[];
+            /** @description The schedule changed enough (2 hours, or less if the airline allows it): cancelling refunds everything, fee included */
+            free_cancel: boolean;
+            pnr: string | null;
+            passengers: components["schemas"]["FlightPassenger"][];
+            contact_phone_masked: string | null;
+            fares: components["schemas"]["FlightFare"][];
+            /** Format: int64 */
+            fare_paise: number;
+            fee: components["schemas"]["TravelFee"];
+            baggage: components["schemas"]["FlightBaggage"];
+            rules: components["schemas"]["FlightRules"];
+            fare_change: components["schemas"]["FlightFareChange"] | null;
+            refund: components["schemas"]["FlightRefund"] | null;
+            /**
+             * Format: date
+             * @description An open refund must reach the customer by this day (14 working days, Monday to Friday)
+             */
+            refund_by: string | null;
+            no_show: boolean;
+            pii_purged: boolean;
+        };
+        AdminFlightOrder: components["schemas"]["FlightBooking"] & {
+            /** Format: uuid */
+            booking_id: string;
+            code: string;
+            booking_status: components["schemas"]["BookingStatus"];
+            /** Format: int64 */
+            total_paise: number;
+            supplier: string;
+            offer_id: string;
+            block_key: string;
+            /** Format: date-time */
+            block_expires_at: string;
+            ticket_ref: string | null;
+            /** @description The fare couldn't be held: booked at ticketing */
+            instant: boolean;
+            /** Format: int64 */
+            supplier_net_paise: number;
+            confirm_attempts: number;
+            status_checks: number;
+            attention_reason: string | null;
+            last_error: string | null;
+            resolution_note: string | null;
+            /** Format: date-time */
+            created_at: string;
+            calls: components["schemas"]["TravelCall"][];
+            refunds: components["schemas"]["Refund"][];
+        };
+        /** @description order for a bus, flight_order for a flight */
+        AdminTravelOrderResponse: {
+            /** @enum {string} */
+            vertical: "bus" | "flight";
+            order?: components["schemas"]["AdminTravelOrder"];
+            flight_order?: components["schemas"]["AdminFlightOrder"];
+        };
+        /** @enum {string} */
+        Vertical: "movie" | "event" | "restaurant" | "bus" | "flight";
         /** @description A seat category defined by the seat layout itself (max 8 per layout). Movie layouts have classic, premium and recliner. */
         LayoutCategory: {
             id: components["schemas"]["SeatCategory"];

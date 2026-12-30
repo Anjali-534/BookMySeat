@@ -191,6 +191,54 @@ type EventSession struct {
 	CreatedAt          time.Time       `json:"created_at"`
 }
 
+type FlightOrder struct {
+	OrderID         uuid.UUID       `json:"order_id"`
+	Instant         bool            `json:"instant"`
+	Cabin           string          `json:"cabin"`
+	FareName        string          `json:"fare_name"`
+	CarrierCode     string          `json:"carrier_code"`
+	FromCode        string          `json:"from_code"`
+	ToCode          string          `json:"to_code"`
+	Adults          int32           `json:"adults"`
+	Children        int32           `json:"children"`
+	Infants         int32           `json:"infants"`
+	Segments        json.RawMessage `json:"segments"`
+	Legs            json.RawMessage `json:"legs"`
+	Baggage         json.RawMessage `json:"baggage"`
+	Fares           json.RawMessage `json:"fares"`
+	RefusedAttempts int32           `json:"refused_attempts"`
+	Reprices        int32           `json:"reprices"`
+	TopupOrderID    *string         `json:"topup_order_id"`
+	TopupPaise      *int64          `json:"topup_paise"`
+	TopupExpiresAt  *time.Time      `json:"topup_expires_at"`
+	Requote         []byte          `json:"requote"`
+	FreeCancel      bool            `json:"free_cancel"`
+	RefundBreakdown []byte          `json:"refund_breakdown"`
+	NoShowAt        *time.Time      `json:"no_show_at"`
+}
+
+type FlightPassenger struct {
+	ID           uuid.UUID `json:"id"`
+	OrderID      uuid.UUID `json:"order_id"`
+	Position     int32     `json:"position"`
+	PaxType      string    `json:"pax_type"`
+	Title        string    `json:"title"`
+	FirstName    string    `json:"first_name"`
+	LastName     string    `json:"last_name"`
+	DobEnc       []byte    `json:"dob_enc"`
+	FarePaise    int64     `json:"fare_paise"`
+	TicketNumber *string   `json:"ticket_number"`
+}
+
+type FlightScheduleChange struct {
+	ID         int64           `json:"id"`
+	OrderID    uuid.UUID       `json:"order_id"`
+	OldLegs    json.RawMessage `json:"old_legs"`
+	NewLegs    json.RawMessage `json:"new_legs"`
+	FreeCancel bool            `json:"free_cancel"`
+	CreatedAt  time.Time       `json:"created_at"`
+}
+
 type GstRate struct {
 	RateBps   int32     `json:"rate_bps"`
 	Label     string    `json:"label"`
@@ -270,6 +318,23 @@ type Notification struct {
 	LockedAt  *time.Time      `json:"locked_at"`
 	SentAt    *time.Time      `json:"sent_at"`
 	CreatedAt time.Time       `json:"created_at"`
+}
+
+type OpsAlert struct {
+	ID             uuid.UUID  `json:"id"`
+	Kind           string     `json:"kind"`
+	Key            string     `json:"key"`
+	Title          string     `json:"title"`
+	Body           string     `json:"body"`
+	OrderID        *uuid.UUID `json:"order_id"`
+	ClearAtPaise   *int64     `json:"clear_at_paise"`
+	Occurrences    int32      `json:"occurrences"`
+	OpenedAt       time.Time  `json:"opened_at"`
+	LastSeenAt     time.Time  `json:"last_seen_at"`
+	RemindedAt     *time.Time `json:"reminded_at"`
+	ResolvedAt     *time.Time `json:"resolved_at"`
+	ResolvedBy     *uuid.UUID `json:"resolved_by"`
+	ResolutionNote *string    `json:"resolution_note"`
 }
 
 type Partner struct {

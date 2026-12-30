@@ -4,21 +4,21 @@ import { serverApi } from "@bookmyseat/web-core/server";
 import { ReconcileButton } from "@/components/TravelAdmin";
 import { CallsTable } from "@/components/TravelCalls";
 import { authConfig } from "@/lib/auth-config";
-import { BusOff } from "../off";
+import { TravelOff } from "../off";
 
 export const metadata = { title: "Reconciliation" };
 
 export default async function ReconciliationPage() {
   const api = await serverApi(authConfig);
   const [runs, calls] = await Promise.all([api.GET("/api/v1/admin/travel/reconciliation"), api.GET("/api/v1/admin/travel/calls")]);
-  if (runs.response.status === 404) return <BusOff />;
+  if (runs.response.status === 404) return <TravelOff />;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">Reconciliation</h1>
           <p className="text-sm text-muted">
-            The worker compares our orders with the supplier every hour: operator cancellations are refunded in full, stuck orders are settled and mismatches flagged.
+            The worker compares our orders with the supplier every hour: operator and airline cancellations are refunded in full, schedule changes are sent to customers, stuck orders are settled and mismatches flagged.
           </p>
         </div>
         <ReconcileButton />

@@ -11,9 +11,10 @@ import {
 } from "@bookmyseat/types";
 import { serverApi } from "@bookmyseat/web-core/server";
 import { RecheckOrder, ResolveOrder } from "@/components/TravelAdmin";
+import { FlightOrder } from "@/components/FlightOrder";
 import { CallsTable } from "@/components/TravelCalls";
 import { authConfig } from "@/lib/auth-config";
-import { BusOff } from "../off";
+import { TravelOff } from "../off";
 
 export const metadata = { title: "Travel order" };
 
@@ -25,9 +26,11 @@ export default async function TravelOrderPage({ params }: Props) {
   const { orderId } = await params;
   const api = await serverApi(authConfig);
   const { data, response, error } = await api.GET("/api/v1/admin/travel/orders/{orderId}", { params: { path: { orderId } } });
-  if (response.status === 404 && (error as { error?: { code?: string } } | undefined)?.error?.code === "feature_disabled") return <BusOff />;
+  if (response.status === 404 && (error as { error?: { code?: string } } | undefined)?.error?.code === "feature_disabled") return <TravelOff />;
   if (!data) notFound();
+  if (data.flight_order) return <FlightOrder o={data.flight_order} />;
   const o = data.order;
+  if (!o) notFound();
   const waiting = o.status === "ticketing" || o.status === "needs_attention";
 
   return (

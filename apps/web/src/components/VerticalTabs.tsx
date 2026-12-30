@@ -2,18 +2,19 @@ import Link from "next/link";
 import { HOME_VERTICALS, verticalReady } from "@bookmyseat/types";
 import { getFeatures } from "@/lib/features";
 
-type Active = "movies" | "events" | "restaurants" | "bus";
+type Active = "movies" | "events" | "restaurants" | "bus" | "flights";
 
 const HREF: Record<string, (city: string) => string> = {
   movies: (c) => `/${c}`,
   events: (c) => `/${c}/events`,
   restaurants: (c) => `/${c}/restaurants`,
   bus: () => "/bus",
+  flights: () => "/flights",
 };
 
 /**
- * Movies | Events | Restaurants for a city, plus Bus when FEATURE_BUS is on
- * (GET /api/v1/features). Flights stays "Coming soon". Plus a search link.
+ * Movies | Events | Restaurants for a city, plus Bus and Flights when their
+ * flags are on (GET /api/v1/features), else "Coming soon". Plus a search link.
  */
 export async function VerticalTabs({ city, active }: { city: string; active: Active }) {
   const features = await getFeatures();

@@ -33,6 +33,8 @@ type Mock struct {
 	Now func() time.Time
 	// DefaultBalance seeds the wallet the first time it is read.
 	DefaultBalance int64
+	// Shared: also obey faults set by ShareFaults (DEV_FAULT_INJECTION).
+	Shared bool
 
 	mu     sync.Mutex
 	faults Faults
@@ -40,10 +42,10 @@ type Mock struct {
 
 // Faults: see Mock.
 type Faults struct {
-	FareBumpPaise int64  // Block quotes every seat this much dearer than Layout showed
-	Confirm       string // "" | "reject" | "unknown_before" (not booked) | "unknown_after" (booked, reply lost)
-	StatusError   bool   // Status calls fail with ErrUnknownOutcome
-	BalanceError  bool   // Balance calls fail
+	FareBumpPaise int64  `json:"fare_bump_paise"` // Block quotes every seat this much dearer than Layout showed
+	Confirm       string `json:"confirm"`         // "" | "reject" | "unknown_before" (not booked) | "unknown_after" (booked, reply lost)
+	StatusError   bool   `json:"status_error"`    // Status calls fail with ErrUnknownOutcome
+	BalanceError  bool   `json:"balance_error"`   // Balance calls fail
 }
 
 const (
@@ -68,10 +70,27 @@ func (m *Mock) SetFaults(f Faults) {
 	m.mu.Unlock()
 }
 
+// ShareFaults sets faults for every process using this mock (dev only).
+func (m *Mock) ShareFaults(ctx context.Context, f Faults) error {
+	raw, _ := json.Marshal(f)
+	return m.rdb.Set(ctx, m.prefix+"faults", raw, time.Hour).Err()
+}
+
 func (m *Mock) f() Faults {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.faults
+	f := m.faults
+	m.mu.Unlock()
+	if f != (Faults{}) || !m.Shared {
+		return f
+	}
+	// Set over HTTP in dev (POST /dev/bus/faults): the API and the worker are
+	// separate processes, so these live in Redis.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if raw, err := m.rdb.Get(ctx, m.prefix+"faults").Bytes(); err == nil {
+		_ = json.Unmarshal(raw, &f)
+	}
+	return f
 }
 
 func (m *Mock) Name() string { return "mock" }

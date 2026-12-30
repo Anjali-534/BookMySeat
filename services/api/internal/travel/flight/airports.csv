@@ -1,0 +1,117 @@
+iata,city,state,name,lat,lon,popular,aliases
+AGR,Agra,Uttar Pradesh,Agra Airport,27.1580,77.9610,0,
+AGX,Agatti,Lakshadweep,Agatti Airport,10.8237,72.1760,0,
+AHA,Ambikapur,Chhattisgarh,Maa Mahamaya Airport,22.9875,83.1961,0,
+AIP,Jalandhar,Punjab,Adampur Airport,31.4338,75.7588,0,adampur
+AJL,Aizawl,Mizoram,Lengpui Airport,23.8406,92.6197,0,lengpui
+AMD,Ahmedabad,Gujarat,Sardar Vallabh Patel International Airport,23.0772,72.6347,1,
+ATQ,Amritsar,Punjab,Sri Guru Ram Das Ji International Airport,31.7096,74.7973,0,
+AVR,Amravati,Maharashtra,Amravati Airport,20.8146,77.7178,0,
+AYJ,Ayodhya,Uttar Pradesh,Maharshi Valmiki International Airport,26.7477,82.1637,0,faizabad
+BBI,Bhubaneswar,Odisha,Biju Patnaik International Airport,20.2510,85.8147,0,bhubaneshwar
+BDQ,Vadodara,Gujarat,Vadodara International Airport,22.3362,73.2263,0,baroda
+BEK,Bareilly,Uttar Pradesh,Bareilly Airport,28.4221,79.4508,0,
+BHJ,Bhuj,Gujarat,Bhuj Airport,23.2878,69.6702,0,
+BHO,Bhopal,Madhya Pradesh,Raja Bhoj International Airport,23.2875,77.3374,0,
+BHU,Bhavnagar,Gujarat,Bhavnagar Airport,21.7522,72.1852,0,
+BLR,Bengaluru,Karnataka,Kempegowda International Airport,13.1979,77.7063,1,bangalore
+BOM,Mumbai,Maharashtra,Chhatrapati Shivaji Maharaj International Airport,19.0887,72.8679,1,bombay
+CCJ,Kozhikode,Kerala,Calicut International Airport,11.1360,75.9552,0,calicut
+CCU,Kolkata,West Bengal,Netaji Subhash Chandra Bose International Airport,22.6540,88.4476,1,calcutta
+CDP,Kadapa,Andhra Pradesh,Kadapa Airport,14.5132,78.7692,0,
+CJB,Coimbatore,Tamil Nadu,Coimbatore International Airport,11.0300,77.0434,0,kovai
+CNN,Kannur,Kerala,Kannur International Airport,11.9163,75.5450,0,cannanore
+COK,Kochi,Kerala,Cochin International Airport,10.1510,76.4008,1,cochin;ernakulam
+DBR,Darbhanga,Bihar,Darbhanga Airport,26.1928,85.9169,0,
+DED,Dehradun,Uttarakhand,Jolly Grant Airport,30.1892,78.1767,0,
+DEL,Delhi,Delhi,Indira Gandhi International Airport,28.5556,77.0952,1,new delhi
+DGH,Deoghar,Jharkhand,Deoghar Airport,24.4468,86.7050,0,
+DHM,Dharamshala,Himachal Pradesh,Kangra Airport,32.1649,76.2630,0,kangra
+DIB,Dibrugarh,Assam,Dibrugarh Airport,27.4839,95.0169,0,
+DIU,Diu,Dadra and Nagar Haveli and Daman and Diu,Diu Airport,20.7142,70.9219,0,
+DMU,Dimapur,Nagaland,Dimapur Airport,25.8839,93.7711,0,
+DXN,Noida,Uttar Pradesh,Noida International Airport,28.1799,77.6118,0,delhi;greater noida;jewar
+GAU,Guwahati,Assam,Lokpriya Gopinath Bordoloi International Airport,26.1067,91.5852,0,
+GAY,Gaya,Bihar,Gaya Airport,24.7443,84.9512,0,
+GBI,Kalaburagi,Karnataka,Kalaburagi Airport,17.3082,76.9652,0,
+GDB,Gondia,Maharashtra,Gondia Airport,21.5268,80.2903,0,
+GOI,Goa,Goa,Dabolim Airport,15.3801,73.8333,1,dabolim;vasco da gama
+GOP,Gorakhpur,Uttar Pradesh,Gorakhpur Airport,26.7397,83.4497,0,
+GOX,Goa,Goa,Manohar International Airport,15.7443,73.8606,0,mopa
+GWL,Gwalior,Madhya Pradesh,Gwalior Airport,26.2933,78.2278,0,
+HBX,Hubballi,Karnataka,Hubballi Airport,15.3611,75.0821,0,hubli
+HDO,Ghaziabad,Uttar Pradesh,Hindon Airport,28.7077,77.3589,0,delhi;hindon
+HGI,Itanagar,Arunachal Pradesh,Donyi Polo Airport,26.9668,93.6388,0,
+HJR,Khajuraho,Madhya Pradesh,Khajuraho Airport,24.8172,79.9186,0,
+HSR,Rajkot,Gujarat,Rajkot International Airport,22.3788,71.0394,0,
+HSS,Hisar,Haryana,Maharaja Agrasen International Airport,29.1861,75.7414,0,
+HWR,Ludhiana,Punjab,Halwara International Airport,30.7485,75.6298,0,halwara
+HYD,Hyderabad,Telangana,Rajiv Gandhi International Airport,17.2313,78.4299,1,
+IDR,Indore,Madhya Pradesh,Devi Ahilya Bai Holkar International Airport,22.7214,75.8005,0,
+IMF,Imphal,Manipur,Bir Tikendrajit International Airport,24.7600,93.8967,0,
+ISK,Nashik,Maharashtra,Nashik International Airport,20.1191,73.9129,0,
+IXA,Agartala,Tripura,Maharaja Bir Bikram Airport,23.8870,91.2404,0,
+IXB,Siliguri,West Bengal,Bagdogra Airport,26.6812,88.3286,0,bagdogra;darjeeling
+IXC,Chandigarh,Chandigarh,Shaheed Bhagat Singh International Airport,30.6735,76.7885,0,
+IXD,Prayagraj,Uttar Pradesh,Prayagraj Airport,25.4401,81.7339,0,allahabad
+IXE,Mangaluru,Karnataka,Mangaluru International Airport,12.9547,74.8868,0,mangalore
+IXG,Belagavi,Karnataka,Belagavi Airport,15.8593,74.6183,0,belgaum
+IXI,North Lakhimpur,Assam,Lilabari Airport,27.2957,94.0973,0,lilabari
+IXJ,Jammu,Jammu and Kashmir,Jammu Airport,32.6888,74.8382,0,
+IXK,Keshod,Gujarat,Keshod Airport,21.3171,70.2704,0,
+IXL,Leh,Ladakh,Kushok Bakula Rimpochee Airport,34.1359,77.5465,0,
+IXM,Madurai,Tamil Nadu,Madurai Airport,9.8345,78.0934,0,
+IXP,Pathankot,Punjab,Pathankot Airport,32.2336,75.6344,0,
+IXR,Ranchi,Jharkhand,Birsa Munda Airport,23.3143,85.3217,0,
+IXS,Silchar,Assam,Silchar Airport,24.9129,92.9787,0,
+IXU,Chhatrapati Sambhajinagar,Maharashtra,Aurangabad Airport,19.8629,75.3963,0,aurangabad
+IXY,Kandla,Gujarat,Kandla Airport,23.1127,70.1003,0,gandhidham
+IXZ,Port Blair,Andaman and Nicobar Islands,Veer Savarkar International Airport,11.6402,92.7290,0,andaman
+JAI,Jaipur,Rajasthan,Jaipur International Airport,26.8242,75.8122,1,
+JDH,Jodhpur,Rajasthan,Jodhpur Airport,26.2511,73.0489,0,
+JGA,Jamnagar,Gujarat,Jamnagar Airport,22.4655,70.0126,0,
+JGB,Jagdalpur,Chhattisgarh,Jagdalpur Airport,19.0743,82.0368,0,
+JLG,Jalgaon,Maharashtra,Jalgaon Airport,20.9627,75.6275,0,
+JLR,Jabalpur,Madhya Pradesh,Jabalpur Airport,23.1778,80.0520,0,
+JRG,Jharsuguda,Odisha,Jharsuguda Airport,21.9135,84.0504,0,
+JRH,Jorhat,Assam,Jorhat Airport,26.7305,94.1754,0,
+JSA,Jaisalmer,Rajasthan,Jaisalmer Airport,26.8887,70.8650,0,
+KJB,Kurnool,Andhra Pradesh,Kurnool Airport,15.7163,78.1692,0,
+KLH,Kolhapur,Maharashtra,Kolhapur Airport,16.6647,74.2894,0,
+KNU,Kanpur,Uttar Pradesh,Kanpur Airport,26.4043,80.4101,0,
+KQH,Ajmer,Rajasthan,Kishangarh Airport,26.5910,74.8130,0,kishangarh
+KUU,Kullu,Himachal Pradesh,Kullu Manali Airport,31.8767,77.1544,0,manali;bhuntar
+LKO,Lucknow,Uttar Pradesh,Chaudhary Charan Singh International Airport,26.7606,80.8893,1,
+LTU,Latur,Maharashtra,Latur Airport,18.4115,76.4647,0,
+MAA,Chennai,Tamil Nadu,Chennai International Airport,12.9900,80.1693,1,madras
+MYQ,Mysuru,Karnataka,Mysore Airport,12.2298,76.6537,0,mysore
+MZS,Moradabad,Uttar Pradesh,Moradabad Airport,28.8175,78.9219,0,
+NAG,Nagpur,Maharashtra,Dr. Babasaheb Ambedkar International Airport,21.0922,79.0472,0,
+NDC,Nanded,Maharashtra,Nanded Airport,19.1833,77.3167,0,
+NMI,Navi Mumbai,Maharashtra,Navi Mumbai International Airport,18.9846,73.0653,0,mumbai;bombay
+PAB,Bilaspur,Chhattisgarh,Bilaspur Airport,21.9884,82.1110,0,
+PAT,Patna,Bihar,Jay Prakash Narayan Airport,25.5913,85.0880,0,
+PBD,Porbandar,Gujarat,Porbandar Airport,21.6495,69.6564,0,
+PGH,Pantnagar,Uttar Pradesh,Pantnagar Airport,29.0334,79.4737,0,
+PNQ,Pune,Maharashtra,Pune International Airport,18.5821,73.9197,1,poona
+PNY,Puducherry,Puducherry,Pondicherry Airport,11.9680,79.8120,0,pondicherry;pondy
+RDP,Durgapur,West Bengal,Kazi Nazrul Islam Airport,23.6225,87.2430,0,
+REW,Rewa,Madhya Pradesh,Rewa Airport,24.5034,81.2203,0,
+RJA,Rajahmundry,Andhra Pradesh,Rajahmundry Airport,17.1058,81.8132,0,
+RPR,Raipur,Chhattisgarh,Swami Vivekananda Airport,21.1804,81.7388,0,
+SAG,Shirdi,Maharashtra,Shirdi International Airport,19.6892,74.3737,0,
+SDW,Sindhudurg,Maharashtra,Sindhudurg Airport,16.0026,73.5298,0,chipi
+SHL,Shillong,Meghalaya,Shillong Airport,25.7036,91.9787,0,
+STV,Surat,Gujarat,Surat International Airport,21.1155,72.7433,0,
+SXR,Srinagar,Jammu and Kashmir,Srinagar International Airport,33.9871,74.7742,0,kashmir
+TCR,Thoothukudi,Tamil Nadu,Tuticorin Airport,8.7242,78.0258,0,tuticorin
+TEZ,Tezpur,Assam,Tezpur Airport,26.7091,92.7847,0,
+TIR,Tirupati,Andhra Pradesh,Tirupati International Airport,13.6320,79.5399,0,
+TRV,Thiruvananthapuram,Kerala,Thiruvananthapuram International Airport,8.4819,76.9200,0,trivandrum
+TRZ,Tiruchirappalli,Tamil Nadu,Tiruchirappalli International Airport,10.7629,78.7177,0,trichy;tiruchi
+UDR,Udaipur,Rajasthan,Maharana Pratap Airport,24.6177,73.8961,0,
+UKE,Utkela,Odisha,Utkela Airport,20.0978,83.1833,0,
+VGA,Vijayawada,Andhra Pradesh,Vijayawada International Airport,16.5300,80.8049,0,bezawada
+VNS,Varanasi,Uttar Pradesh,Lal Bahadur Shastri International Airport,25.4522,82.8625,0,banaras;benares;kashi
+VSV,Shravasti,Uttar Pradesh,Shravasti Airport,27.4997,82.0329,0,
+VTZ,Visakhapatnam,Andhra Pradesh,Alluri Sitarama Raju International Airport,17.9715,83.5036,0,vizag;vishakhapatnam

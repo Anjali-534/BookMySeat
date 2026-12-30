@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"math/big"
 	"net/http"
 	"slices"
@@ -48,6 +49,7 @@ import (
 	"github.com/Anjali-534/bookmyseat/services/api/internal/pricing"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/seatevents"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/tickets"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/travel/flight"
 )
 
 // Job kinds (handled by cmd/worker).
@@ -75,6 +77,7 @@ type Config struct {
 	TDSBase            pricing.TDSBase
 	Signer             *tickets.Signer // signs ticket QR tokens
 	Bus                *BusConfig      // nil: bus booking off
+	Flight             *FlightConfig   // nil: flight booking off
 }
 
 type Service struct {
@@ -571,6 +574,9 @@ func (s *Service) ApplyCapturedPayment(ctx context.Context, orderID, paymentID s
 		if err := q.MarkPaymentCaptured(ctx, db.MarkPaymentCapturedParams{ID: pay.ID, ProviderPaymentID: &paymentID, Method: strPtr(method)}); err != nil {
 			return err
 		}
+		if b.Vertical == VerticalFlight {
+			return s.flightPaid(ctx, q, b, pay, paymentID, amount)
+		}
 		if amount != pay.AmountPaise {
 			s.log.Error("payment amount mismatch", "booking_id", b.ID, "expected", pay.AmountPaise, "got", amount)
 			c, err := s.giveUp(ctx, q, b, "amount_mismatch", paymentID, amount, "amount_mismatch")
@@ -763,6 +769,43 @@ func (s *Service) giveUp(ctx context.Context, q *db.Queries, b db.Booking, cance
 	return ch, s.refundOnly(ctx, q, b.ID, paymentID, amount, refundReason)
 }
 
+// giveUpAll cancels a paid travel booking and refunds everything that hasn't
+// gone back yet, over all its payments (a flight can have two).
+func (s *Service) giveUpAll(ctx context.Context, q *db.Queries, b db.Booking, cancelReason, refundReason string) error {
+	if _, err := q.CancelBooking(ctx, db.CancelBookingParams{ID: b.ID, Reason: &cancelReason}); err != nil {
+		return err
+	}
+	if _, err := q.MarkTravelOrderFailed(ctx, db.MarkTravelOrderFailedParams{ID: *b.TravelOrderID, LastError: &cancelReason}); err != nil {
+		return err
+	}
+	n, err := s.refundUpTo(ctx, q, b.ID, math.MaxInt64, refundReason)
+	if err != nil {
+		return err
+	}
+	return notifyCancelled(ctx, q, b.ID, cancelReason, n)
+}
+
+// refundUpTo refunds amount, or whatever is left if that's less, spread over
+// the booking's payments, and returns how much it was.
+func (s *Service) refundUpTo(ctx context.Context, q *db.Queries, bookingID uuid.UUID, amount int64, reason string) (int64, error) {
+	pays, err := q.ListRefundablePayments(ctx, bookingID)
+	if err != nil {
+		return 0, err
+	}
+	var done int64
+	for _, p := range pays {
+		n := min(p.LeftPaise, amount-done)
+		if n <= 0 {
+			continue
+		}
+		if err := s.refundOnly(ctx, q, bookingID, p.ProviderPaymentID, n, reason); err != nil {
+			return done, err
+		}
+		done += n
+	}
+	return done, nil
+}
+
 func (s *Service) refundStray(ctx context.Context, q *db.Queries, bookingID uuid.UUID, orderID, paymentID string, amount int64, reason string) error {
 	if _, err := q.InsertStrayPayment(ctx, db.InsertStrayPaymentParams{
 		ProviderPaymentID: paymentID, ProviderOrderID: orderID, BookingID: &bookingID, AmountPaise: amount, Reason: reason,
@@ -813,6 +856,9 @@ type RefundQuote struct {
 	RefundPaise int64  `json:"refund_paise"`
 	Reason      string `json:"reason,omitempty"` // why not cancellable
 	Deadline    string `json:"deadline,omitempty"`
+	// Flights only.
+	Breakdown  *flight.Refund `json:"breakdown,omitempty"`   // how the refund is made up
+	FreeCancel bool           `json:"free_cancel,omitempty"` // the schedule changed: everything back, fee included
 }
 
 // CancelPolicy (movies): confirmed, not checked in, and at least CancelCutoff
@@ -840,6 +886,8 @@ func (s *Service) cancelQuote(ctx context.Context, q *db.Queries, b db.Booking, 
 		return s.restaurantQuote(ctx, q, b, startsAt)
 	case VerticalBus:
 		return s.busQuote(ctx, q, b)
+	case VerticalFlight:
+		return s.flightQuote(ctx, q, b)
 	case VerticalMovie:
 		return s.CancelPolicy(b, startsAt), nil
 	}
@@ -853,8 +901,13 @@ func (s *Service) cancelQuote(ctx context.Context, q *db.Queries, b db.Booking, 
 }
 
 func (s *Service) CancelByUser(ctx context.Context, userID, bookingID uuid.UUID) (db.Booking, error) {
-	if b, err := s.q.GetBookingForUser(ctx, db.GetBookingForUserParams{ID: bookingID, UserID: userID}); err == nil && b.Vertical == VerticalBus {
-		return s.cancelBus(ctx, userID, bookingID)
+	if b, err := s.q.GetBookingForUser(ctx, db.GetBookingForUserParams{ID: bookingID, UserID: userID}); err == nil {
+		switch b.Vertical {
+		case VerticalBus:
+			return s.cancelBus(ctx, userID, bookingID)
+		case VerticalFlight:
+			return s.cancelFlight(ctx, userID, bookingID)
+		}
 	}
 	var (
 		out db.Booking

@@ -15,9 +15,9 @@ package bus
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"time"
+
+	"github.com/Anjali-534/bookmyseat/services/api/internal/travel/supplier"
 )
 
 // Operator legal entity types (drives the bus GST liability, see config.ParseGSTLiability).
@@ -146,20 +146,16 @@ type Ticket struct {
 	PNR string // operator PNR
 }
 
-// Ticket states reported by Status.
+// Ticket states reported by Status (shared by every travel supplier).
 const (
-	StateConfirmed = "confirmed"
-	StatePending   = "pending"   // block alive, not ticketed
-	StateFailed    = "failed"    // never ticketed (block expired or refused)
-	StateCancelled = "cancelled" // ticketed, then cancelled
-	StateNotFound  = "not_found"
+	StateConfirmed = supplier.StateConfirmed
+	StatePending   = supplier.StatePending
+	StateFailed    = supplier.StateFailed
+	StateCancelled = supplier.StateCancelled
+	StateNotFound  = supplier.StateNotFound
 )
 
-type Status struct {
-	State       string
-	Ref, PNR    string
-	CancelledBy string // operator | customer (StateCancelled)
-}
+type Status = supplier.Status
 
 type CancelQuote struct {
 	Cancellable bool
@@ -199,47 +195,18 @@ type Provider interface {
 	Balance(ctx context.Context) (int64, error)
 }
 
-// ---------- errors ----------
+// ---------- errors (shared by every travel supplier) ----------
 
-// ErrSoldOut: one of the seats was taken.
-var ErrSoldOut = errors.New("bus: seats no longer available")
+var (
+	ErrSoldOut        = supplier.ErrSoldOut
+	ErrNotFound       = supplier.ErrNotFound
+	ErrUnknownOutcome = supplier.ErrUnknownOutcome
+)
 
-// ErrNotFound: unknown trip, block or ticket.
-var ErrNotFound = errors.New("bus: not found")
-
-// ErrUnknownOutcome: the request may or may not have been applied (timeout
-// after sending, 5xx). Never repeat a Confirm on it: poll Status.
-var ErrUnknownOutcome = errors.New("bus: supplier outcome unknown")
-
-// FareChangedError: the supplier's fare differs from what the customer saw.
-type FareChangedError struct{ OldPaise, NewPaise int64 }
-
-func (e *FareChangedError) Error() string {
-	return fmt.Sprintf("bus: fare changed from %d to %d paise", e.OldPaise, e.NewPaise)
-}
-
-// RejectedError: the supplier definitely refused (nothing was booked).
-type RejectedError struct{ Reason string }
-
-func (e *RejectedError) Error() string { return "bus: rejected: " + e.Reason }
+type (
+	FareChangedError = supplier.FareChangedError
+	RejectedError    = supplier.RejectedError
+)
 
 // Outcome classifies an error for the call log.
-func Outcome(err error) string {
-	var fc *FareChangedError
-	var rj *RejectedError
-	switch {
-	case err == nil:
-		return "ok"
-	case errors.As(err, &fc):
-		return "fare_changed"
-	case errors.Is(err, ErrSoldOut):
-		return "sold_out"
-	case errors.As(err, &rj):
-		return "rejected"
-	case errors.Is(err, ErrUnknownOutcome):
-		return "unknown"
-	case errors.Is(err, ErrNotFound):
-		return "not_found"
-	}
-	return "error"
-}
+func Outcome(err error) string { return supplier.Outcome(err) }

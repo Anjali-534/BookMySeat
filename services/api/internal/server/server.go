@@ -35,6 +35,7 @@ import (
 	"github.com/Anjali-534/bookmyseat/services/api/internal/tickets"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/travel"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/travel/bus"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/travel/flight"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/users"
 )
 
@@ -48,6 +49,8 @@ type Deps struct {
 	Gateway razorpay.Gateway
 	// Bus overrides the bus supplier built from config (tests pass a Mock).
 	Bus bus.Provider
+	// Flight overrides the flight supplier built from Cfg (tests).
+	Flight flight.Provider
 	// Stop ends open SSE streams when closed (pass the shutdown signal). Optional.
 	Stop <-chan struct{}
 }
@@ -118,8 +121,12 @@ func New(d Deps, limits AuthRateLimits) (*gin.Engine, error) {
 		return nil, err
 	}
 	bcfg.Bus = busCfg
+	if bcfg.Flight, err = FlightConfig(d.Cfg, d.Redis, d.Flight); err != nil {
+		return nil, err
+	}
 	bookSvc := booking.NewService(d.Pool, gw, pub, bcfg, d.Log)
 	busH := booking.NewBusHandler(bookSvc, d.Redis, d.Cfg.BusEnabled())
+	flightH := booking.NewFlightHandler(bookSvc, d.Redis)
 	bookingH := booking.NewHandler(bookSvc)
 	webhook := booking.NewWebhook(bookSvc, d.Cfg.WebhookSecret(), d.Log)
 	catalogH := catalog.NewHandler(q)
@@ -192,11 +199,14 @@ func New(d Deps, limits AuthRateLimits) (*gin.Engine, error) {
 	v1.GET("/restaurants/:slug", restH.GetPublic)
 	v1.GET("/restaurants/:slug/slots", restH.PublicSlots)
 	v1.GET("/search", mw.RateLimitIP(limiter, d.Log, "search", limits.Search), searchH.Search)
-	// Travel (behind FEATURE_BUS; flights in Phase 3B).
+	// Travel (behind FEATURE_BUS and FEATURE_FLIGHTS).
 	v1.GET("/features", busH.Features)
 	v1.GET("/bus/cities", busH.Cities)
 	v1.GET("/bus/search", mw.RateLimitIP(limiter, d.Log, "search", limits.Search), busH.Search)
 	v1.GET("/bus/trips/:tripId", busH.Trip)
+	v1.GET("/flights/airports", mw.RateLimitIP(limiter, d.Log, "search", limits.Search), flightH.Airports)
+	v1.GET("/flights/search", mw.RateLimitIP(limiter, d.Log, "search", limits.Search), flightH.Search)
+	v1.GET("/flights/offers/:offerId", mw.RateLimitIP(limiter, d.Log, "search", limits.Search), flightH.Offer)
 
 	// ---- Razorpay webhooks (signature-verified, no auth)
 	v1.POST("/webhooks/razorpay", webhook.Handle)
@@ -215,11 +225,13 @@ func New(d Deps, limits AuthRateLimits) (*gin.Engine, error) {
 	authed.POST("/sessions/:sessionId/holds", mw.RateLimitUser(limiter, d.Log, "hold", limits.Hold), idem, bookingH.HoldSession)
 	authed.POST("/restaurant-slots/:slotId/reservations", mw.RateLimitUser(limiter, d.Log, "hold", limits.Hold), idem, restH.Reserve)
 	authed.POST("/bus/holds", mw.RateLimitUser(limiter, d.Log, "hold", limits.Hold), idem, busH.Hold)
+	authed.POST("/flights/holds", mw.RateLimitUser(limiter, d.Log, "hold", limits.Hold), idem, flightH.Hold)
 	authed.GET("/bookings", bookingH.List)
 	authed.GET("/bookings/:bookingId", bookingH.Get)
 	authed.POST("/bookings/:bookingId/release", bookingH.Release)
 	authed.POST("/bookings/:bookingId/verify", bookingH.Verify)
 	authed.POST("/bookings/:bookingId/cancel", idem, bookingH.Cancel)
+	authed.POST("/bookings/:bookingId/fare-change/decline", flightH.DeclineFare)
 
 	// ---- partner
 	authed.POST("/partners", idem, partnersH.Create)
@@ -313,6 +325,9 @@ func New(d Deps, limits AuthRateLimits) (*gin.Engine, error) {
 	adm.POST("/restaurant-revisions/:revisionId/review", restH.AdminReviewRevision)
 	adm.GET("/cuisines", restH.AdminCuisines)
 	adm.PUT("/cuisines/:slug", restH.AdminPutCuisine)
+	adm.GET("/alerts", busH.AdminAlerts)
+	adm.GET("/alerts/count", busH.AdminAlertCount)
+	adm.POST("/alerts/:alertId/resolve", busH.AdminResolveAlert)
 	adm.GET("/travel/orders", busH.AdminOrders)
 	adm.GET("/travel/orders/:orderId", busH.AdminOrder)
 	adm.POST("/travel/orders/:orderId/resolve", busH.AdminResolve)
@@ -331,6 +346,12 @@ func New(d Deps, limits AuthRateLimits) (*gin.Engine, error) {
 		sim.Engine = r
 		authed.POST("/dev/razorpay/simulate", sim.Handle)
 		d.Log.Warn("DEV webhook simulator enabled: POST /api/v1/dev/razorpay/simulate")
+	}
+	// ---- dev-only supplier faults (config refuses DEV_FAULT_INJECTION outside dev)
+	if d.Cfg.DevFaultInjection && (d.Cfg.IsDev() || d.Cfg.AppEnv == "test") {
+		authed.POST("/dev/bus/faults", busH.DevFaults) // mock suppliers only
+		authed.POST("/dev/flights/faults", flightH.DevFaults)
+		d.Log.Warn("DEV fault injection enabled: POST /api/v1/dev/bus/faults and /api/v1/dev/flights/faults")
 	}
 
 	return r, nil
@@ -366,6 +387,25 @@ func BusConfig(c config.Config, rdb *redis.Client, p bus.Provider) (*booking.Bus
 		return nil, err
 	}
 	return &booking.BusConfig{Provider: p, Box: box, GSTRateBps: c.BusGSTRateBps, GSTLiability: lia, WalletMin: c.WalletMinBalancePaise}, nil
+}
+
+// FlightConfig builds the flight vertical (shared with the worker): nil when
+// FEATURE_FLIGHTS is off. p overrides the supplier built from config.
+func FlightConfig(c config.Config, rdb *redis.Client, p flight.Provider) (*booking.FlightConfig, error) {
+	if !c.FlightsEnabled() {
+		return nil, nil
+	}
+	if p == nil {
+		var err error
+		if p, err = travel.FlightFromConfig(c, rdb); err != nil {
+			return nil, err
+		}
+	}
+	box, err := travel.NewBox(c.TravelKey())
+	if err != nil {
+		return nil, err
+	}
+	return &booking.FlightConfig{Provider: p, Box: box, WalletMin: c.WalletMinBalancePaise}, nil
 }
 
 // QRSigner builds the ticket QR signer from config (the seed is always 32 bytes).

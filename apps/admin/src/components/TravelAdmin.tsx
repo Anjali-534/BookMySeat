@@ -61,7 +61,7 @@ export function ResolveOrder({ orderId }: { orderId: string }) {
       </p>
       <div className="grid gap-2 sm:grid-cols-2">
         <input placeholder="Supplier ticket number (to confirm)" value={ticketRef} onChange={(e) => setTicketRef(e.target.value)} className={input} />
-        <input placeholder="Operator PNR (optional)" value={pnr} onChange={(e) => setPnr(e.target.value)} className={input} />
+        <input placeholder="Operator / airline PNR (optional)" value={pnr} onChange={(e) => setPnr(e.target.value)} className={input} />
       </div>
       <textarea placeholder="Note for the audit log (required)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} rows={2} className={input} />
       <div className="flex flex-wrap gap-2">
@@ -87,7 +87,7 @@ export function RecheckOrder({ orderId }: { orderId: string }) {
 }
 
 /** Record a top-up already paid to the supplier (this does not move money). */
-export function TopUpForm() {
+export function TopUpForm({ vertical }: { vertical: "bus" | "flight" }) {
   const { busy, error, run } = useAction();
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
@@ -103,7 +103,7 @@ export function TopUpForm() {
           disabled={busy || paise === null || paise < 100 || note.trim().length < 3}
           onClick={async () => {
             if (paise === null) return;
-            if (await run(() => browserApi.POST("/api/v1/admin/travel/wallet/topups", { body: { amount_paise: paise, note: note.trim() } }))) {
+            if (await run(() => browserApi.POST("/api/v1/admin/travel/wallet/topups", { body: { vertical, amount_paise: paise, note: note.trim() } }))) {
               setAmount("");
               setNote("");
             }

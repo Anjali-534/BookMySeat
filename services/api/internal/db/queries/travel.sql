@@ -16,11 +16,11 @@ RETURNING *;
 -- ---------- orders ----------
 
 -- name: InsertTravelOrder :one
-INSERT INTO travel_orders (user_id, supplier, trip_id, block_key, block_expires_at, operator_name, operator_entity_type,
+INSERT INTO travel_orders (vertical, user_id, supplier, trip_id, block_key, block_expires_at, operator_name, operator_entity_type,
     bus_type, origin, destination, departs_at, arrives_at, boarding_point, dropping_point, cancellation_policy,
     fare_paise, gst_rate_bps, gst_paise, gst_liable, fee_mode, fee_paise, fee_gst_paise, supplier_net_paise,
     contact_phone, contact_email)
-VALUES (@user_id, @supplier, @trip_id, @block_key, @block_expires_at, @operator_name, @operator_entity_type,
+VALUES (@vertical, @user_id, @supplier, @trip_id, @block_key, @block_expires_at, @operator_name, @operator_entity_type,
     @bus_type, @origin, @destination, @departs_at, @arrives_at, @boarding_point, @dropping_point, @cancellation_policy,
     @fare_paise, @gst_rate_bps, @gst_paise, @gst_liable, @fee_mode, @fee_paise, @fee_gst_paise, @supplier_net_paise,
     sqlc.narg('contact_phone'), sqlc.narg('contact_email'))
@@ -78,7 +78,7 @@ WHERE id = @id AND status IN ('ticketing', 'needs_attention');
 -- name: MarkTravelOrderFailed :execrows
 UPDATE travel_orders SET status = 'failed', last_error = @last_error, attention_reason = NULL,
     resolved_by = sqlc.narg('resolved_by'), resolution_note = sqlc.narg('resolution_note'), updated_at = now()
-WHERE id = @id AND status IN ('held', 'expired', 'ticketing', 'needs_attention');
+WHERE id = @id AND status IN ('held', 'expired', 'ticketing', 'fare_changed', 'needs_attention');
 
 -- name: MarkTravelOrderAttention :execrows
 UPDATE travel_orders SET status = 'needs_attention', attention_reason = @reason, updated_at = now()
@@ -117,13 +117,14 @@ SELECT * FROM wallet_ledger WHERE supplier = @supplier ORDER BY id DESC LIMIT @l
 -- ---------- admin ----------
 
 -- name: ListTravelOrdersAdmin :many
-SELECT o.id, o.status, o.supplier, o.operator_name, o.origin, o.destination, o.departs_at, o.fare_paise, o.pnr, o.ticket_ref,
+SELECT o.id, o.vertical, o.status, o.supplier, o.operator_name, o.origin, o.destination, o.departs_at, o.fare_paise, o.pnr, o.ticket_ref,
        o.attention_reason, o.confirm_attempts, o.status_checks, o.created_at, o.updated_at,
        b.id AS booking_id, b.code, b.status AS booking_status, b.total_paise, b.seat_count
 FROM travel_orders o
 JOIN bookings b ON b.travel_order_id = o.id
 WHERE (sqlc.narg('status')::text IS NULL OR o.status = sqlc.narg('status')::text)
   AND (sqlc.narg('code')::text IS NULL OR b.code = sqlc.narg('code')::text)
+  AND (sqlc.narg('vertical')::text IS NULL OR o.vertical = sqlc.narg('vertical')::text)
 ORDER BY o.created_at DESC
 LIMIT 200;
 
@@ -133,10 +134,11 @@ SELECT status, count(*)::int AS n FROM travel_orders GROUP BY status ORDER BY st
 -- ---------- reconciliation & purge ----------
 
 -- name: ListOrdersToReconcile :many
--- Tickets still ahead (operator cancellations), and orders stuck between
--- payment and ticket for more than 10 minutes.
+-- Tickets still ahead (operator cancellations, schedule changes; flights a
+-- little longer, for no-shows), and orders stuck between payment and ticket
+-- for more than 10 minutes.
 SELECT o.id FROM travel_orders o
-WHERE (o.status = 'confirmed' AND o.departs_at > now() - interval '1 day')
+WHERE (o.status = 'confirmed' AND o.departs_at > now() - CASE o.vertical WHEN 'flight' THEN interval '3 days' ELSE interval '1 day' END)
    OR (o.status IN ('ticketing', 'needs_attention') AND o.updated_at < now() - interval '10 minutes')
 ORDER BY o.departs_at
 LIMIT 500;
@@ -162,7 +164,19 @@ WITH due AS (
 ), p AS (
     UPDATE travel_passengers SET name = 'Removed', id_type = NULL, id_number_enc = NULL, id_last4 = NULL
     WHERE order_id IN (SELECT id FROM due)
+), fp AS (
+    UPDATE flight_passengers SET first_name = 'Removed', last_name = 'Removed', dob_enc = NULL
+    WHERE order_id IN (SELECT id FROM due)
 )
 UPDATE travel_orders SET contact_phone = NULL, contact_email = NULL, pii_purged_at = now(), updated_at = now()
 WHERE id IN (SELECT id FROM due)
 RETURNING id;
+
+-- name: ListSettledOrdersToVerify :many
+-- Orders we refunded in the last 2 days whose trip is still ahead: the
+-- supplier must not have a live ticket for them.
+SELECT o.id FROM travel_orders o
+WHERE o.status IN ('failed', 'cancelled') AND o.confirm_attempts > 0
+  AND o.departs_at > now() AND o.updated_at > now() - interval '2 days'
+ORDER BY o.departs_at
+LIMIT 500;

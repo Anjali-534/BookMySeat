@@ -76,8 +76,8 @@ export default function Home() {
           {HOME_VERTICALS.map((v) =>
             v.ready ? (
               <Chip key={v.key} label={v.label} active={vertical === v.key} onPress={() => setVertical(v.key)} />
-            ) : v.key === "bus" && verticalReady(v, features) ? (
-              <Chip key={v.key} label={v.label} active={false} onPress={() => router.push("/bus")} />
+            ) : (v.key === "bus" || v.key === "flights") && verticalReady(v, features) ? (
+              <Chip key={v.key} label={v.label} active={false} onPress={() => router.push(v.key === "bus" ? "/bus" : "/flights")} />
             ) : (
               <View
                 key={v.key}

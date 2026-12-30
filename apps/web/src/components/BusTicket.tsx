@@ -55,7 +55,7 @@ export function BusTicket({ booking: b, bus }: { booking: Booking; bus: BusBooki
         <div className="grid gap-2 border-t border-dashed border-line bg-bg px-5 py-4 text-center sm:grid-cols-2">
           {bus.pnr && (
             <div>
-              <p className="text-xs uppercase tracking-widest text-muted">Operator PNR: show this when you board</p>
+              <p className="text-xs uppercase tracking-widest text-muted">{b.status === "cancelled" ? "Operator PNR (not valid for travel)" : "Operator PNR: show this when you board"}</p>
               <p className="font-mono text-2xl font-bold tracking-[0.15em]">{bus.pnr}</p>
             </div>
           )}

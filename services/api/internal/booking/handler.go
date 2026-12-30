@@ -123,6 +123,7 @@ type BookingView struct {
 	TicketGST         []GSTLine        `json:"ticket_gst"`
 	Reservation       *ReservationView `json:"reservation"` // restaurant bookings only
 	Bus               *BusView         `json:"bus"`         // bus bookings only
+	Flight            *FlightView      `json:"flight"`      // flight bookings only
 }
 
 // ReservationView is the table part of a restaurant booking. The deposit is
@@ -217,8 +218,8 @@ func (s *Service) View(ctx context.Context, userID, bookingID uuid.UUID) (Bookin
 	allUsed := len(items) > 0
 	for i, it := range items {
 		t := TicketView{TicketID: it.ID, Kind: it.ItemType, SeatLabel: it.SeatLabel, Status: it.TicketStatus, CheckedInAt: it.CheckedInAt}
-		// Bus tickets are shown with the operator's PNR, not a gate QR.
-		if s.cfg.Signer != nil && b.Vertical != VerticalBus && b.Status == "confirmed" && (it.TicketStatus == "valid" || it.TicketStatus == "used") {
+		// Travel tickets are shown with the operator's PNR, not a gate QR.
+		if s.cfg.Signer != nil && b.TravelOrderID == nil && b.Status == "confirmed" && (it.TicketStatus == "valid" || it.TicketStatus == "used") {
 			tok := s.cfg.Signer.Sign(it.ID, tickets.ExpiryFor(b.EndsAt))
 			t.QRToken = &tok
 		}
@@ -244,6 +245,11 @@ func (s *Service) View(ctx context.Context, userID, bookingID uuid.UUID) (Bookin
 	}
 	if b.Vertical == VerticalBus && b.TravelOrderID != nil {
 		if v.Bus, err = s.busView(ctx, *b.TravelOrderID); err != nil {
+			return BookingView{}, err
+		}
+	}
+	if b.Vertical == VerticalFlight && b.TravelOrderID != nil {
+		if v.Flight, err = s.flightView(ctx, db.Booking{ID: b.ID, Code: b.Code, TravelOrderID: b.TravelOrderID}); err != nil {
 			return BookingView{}, err
 		}
 	}

@@ -28,6 +28,7 @@ import (
 	"github.com/Anjali-534/bookmyseat/services/api/internal/server"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/testutil"
 	"github.com/Anjali-534/bookmyseat/services/api/internal/travel/bus"
+	"github.com/Anjali-534/bookmyseat/services/api/internal/travel/flight"
 )
 
 // ---------- harness ----------
@@ -36,6 +37,7 @@ type bookingEnv struct {
 	*env
 	fake    *razorpay.Fake
 	busMock *bus.Mock        // the bus supplier (shared by the API and the job runner, like Redis)
+	airMock *flight.Mock     // the flight supplier, shared the same way
 	svc     *booking.Service // same pool + fake: used to run worker jobs
 	stop    chan struct{}    // close to end SSE streams, like the API's shutdown signal
 }
@@ -68,20 +70,24 @@ func newBookingEnv(t *testing.T, mutate func(*config.Config)) *bookingEnv {
 	}
 	log := slog.New(slog.NewTextHandler(logOut, nil))
 	busMock := bus.NewMock(rdb, "mockbus-test:"+uuid.NewString()+":")
-	e, err := server.New(server.Deps{Cfg: cfg, Log: log, Pool: pool, Redis: rdb, SMS: sms, Gateway: fake, Stop: stop, Bus: busMock}, relaxed)
+	airMock := flight.NewMock(rdb, "mockair-test:"+uuid.NewString()+":")
+	e, err := server.New(server.Deps{Cfg: cfg, Log: log, Pool: pool, Redis: rdb, SMS: sms, Gateway: fake, Stop: stop, Bus: busMock, Flight: airMock}, relaxed)
 	require.NoError(t, err)
 	bcfg := server.BookingConfig(cfg)
 	bcfg.Bus, err = server.BusConfig(cfg, rdb, busMock)
 	require.NoError(t, err)
+	bcfg.Flight, err = server.FlightConfig(cfg, rdb, airMock)
+	require.NoError(t, err)
 	svc := booking.NewService(pool, fake, seatevents.NewPublisher(rdb, log), bcfg, log)
-	return &bookingEnv{env: &env{t: t, engine: e, pool: pool, sms: sms, cfg: cfg}, fake: fake, busMock: busMock, svc: svc, stop: stop}
+	return &bookingEnv{env: &env{t: t, engine: e, pool: pool, sms: sms, cfg: cfg}, fake: fake, busMock: busMock, airMock: airMock, svc: svc, stop: stop}
 }
 
 func (b *bookingEnv) idem(s session) map[string]string {
 	return map[string]string{"Authorization": "Bearer " + s.Access, "Idempotency-Key": uuid.NewString()}
 }
 
-// drainJobs runs every queued job the way cmd/worker would.
+// drainJobs runs every queued job the way cmd/worker would, without waiting
+// for run_at (except the fare-change deadline, which tests run themselves).
 func (b *bookingEnv) drainJobs() {
 	b.t.Helper()
 	ctx := context.Background()
@@ -90,10 +96,11 @@ func (b *bookingEnv) drainJobs() {
 		booking.JobRouteTransfer: b.svc.RouteTransferJob, booking.JobSettleShow: b.svc.SettleShowJob,
 		booking.JobRouteRelease: b.svc.RouteReleaseJob,
 		booking.JobBusConfirm:   b.svc.BusConfirmJob, booking.JobBusStatus: b.svc.BusStatusJob,
+		booking.JobFlightTicket: b.svc.FlightTicketJob, booking.JobFlightStatus: b.svc.FlightStatusJob,
 		restaurants.JobMaterialise: restaurants.NewMaterialiser(b.pool, slog.New(slog.NewTextHandler(io.Discard, nil))).Job,
 	}
 	for range 10 {
-		rows, err := b.pool.Query(ctx, "SELECT id, kind, payload FROM jobs WHERE done_at IS NULL ORDER BY id")
+		rows, err := b.pool.Query(ctx, "SELECT id, kind, payload FROM jobs WHERE done_at IS NULL AND kind <> 'flight_fare_lapse' ORDER BY id")
 		require.NoError(b.t, err)
 		type job struct {
 			id      int64

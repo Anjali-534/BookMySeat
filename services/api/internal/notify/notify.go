@@ -44,6 +44,13 @@ const (
 	KindPartnerReservationCancelled = "partner_reservation_cancelled"
 	KindPartnerReservationRefunded  = "partner_reservation_refunded"
 
+	// Flights: the fare rose after payment; the airline moved the flight.
+	KindFlightFareChanged     = "flight_fare_changed"
+	KindFlightScheduleChanged = "flight_schedule_changed"
+
+	// Ops alerts to every admin.
+	KindOpsAlert = "ops_alert"
+
 	ChannelPush  = "push"
 	ChannelSMS   = "sms"
 	ChannelEmail = "email"
@@ -52,7 +59,8 @@ const (
 // SMSKinds are the kinds sent by SMS: each needs a DLT template on MSG91
 // (MSG91_SMS_TEMPLATES); the worker warns at start about missing ones.
 var SMSKinds = []string{KindConfirmed, KindCancelled, KindRefunded, KindReminder, KindBankChanged,
-	KindPartnerReservationNew, KindPartnerReservationCancelled, KindPartnerReservationRefunded}
+	KindPartnerReservationNew, KindPartnerReservationCancelled, KindPartnerReservationRefunded, KindOpsAlert,
+	KindFlightFareChanged, KindFlightScheduleChanged}
 
 // Message is one notification to enqueue.
 type Message struct {

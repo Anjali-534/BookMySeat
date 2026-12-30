@@ -61,6 +61,8 @@ function RootNavigator() {
         <Stack.Screen name="booking/[id]" options={headerOpts} />
         <Stack.Screen name="bus/index" options={headerOpts} />
         <Stack.Screen name="bus/[tripId]" options={headerOpts} />
+        <Stack.Screen name="flights/index" options={headerOpts} />
+        <Stack.Screen name="flights/[offerId]" options={headerOpts} />
       </Stack.Protected>
     </Stack>
   );
