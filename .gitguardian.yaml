@@ -1,0 +1,12 @@
+# Read by ggshield (GitGuardian's CLI, hooks and CI action).
+version: 2
+
+secret:
+  # One exact value, not a path or a detector: every other finding, in this file
+  # or any other, is still reported.
+  ignored_matches:
+    # services/api/internal/messaging/wire.go passes this config field to the
+    # MSG91 client. It is a Go field reference; the key itself comes from the
+    # MSG91_AUTH_KEY environment variable.
+    - name: MSG91 config field reference (messaging/wire.go)
+      match: cfg.MSG91AuthKey
